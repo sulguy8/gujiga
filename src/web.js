@@ -50,6 +50,21 @@ function esc(s) {
 function won(n) {
   return typeof n === 'number' && Number.isFinite(n) ? n.toLocaleString('en-US') : '없음';
 }
+// ISO 시각 → KST 'HH:MM' / 'MM/DD HH:MM'(지령 017 단계 7 — 'T03:08:58Z' 원문 노출 금지)
+function kstHM(iso) {
+  const t = new Date(iso);
+  if (Number.isNaN(t.getTime())) return null;
+  const k = new Date(t.getTime() + 9 * 3600 * 1000);
+  const p = (x) => String(x).padStart(2, '0');
+  return `${p(k.getUTCHours())}:${p(k.getUTCMinutes())}`;
+}
+function kstMDHM(iso) {
+  const t = new Date(iso);
+  if (Number.isNaN(t.getTime())) return null;
+  const k = new Date(t.getTime() + 9 * 3600 * 1000);
+  const p = (x) => String(x).padStart(2, '0');
+  return `${p(k.getUTCMonth() + 1)}/${p(k.getUTCDate())} ${p(k.getUTCHours())}:${p(k.getUTCMinutes())}`;
+}
 
 // ---- 화면 렌더(서버 사이드, 외부 리소스 0 — 지령 016 '주군의 군영': 카드·칩·게이지) ----
 // NATION_KO는 아래(세력전 렌더부)의 기존 선언을 공용으로 쓴다.
@@ -108,6 +123,8 @@ function render(data, opts2, extras) {
     H.push(`<span class="chip">${esc(terms.weatherTerm(mk2.weather))}</span>`);
     if (mk2.signalsOn != null) H.push(`<span class="chip">${esc(terms.TERMS.beacon(mk2.signalsOn))} 켜짐</span>`);
     if (mk2.kospiClose != null) H.push(`<span class="chip">코스피 <b>${won(mk2.kospiClose)}</b></span>`);
+    const judged = mk2.judgedAt ? kstMDHM(mk2.judgedAt) : null;
+    if (judged) H.push(`<span class="chip">${esc(judged)} 판정</span>`); // 칩 판정 시각(지령 017 단계 7)
   } else {
     H.push(`<span class="chip">${esc(terms.TERMS.no_snapshot)}</span>`);
   }
@@ -160,17 +177,23 @@ function render(data, opts2, extras) {
       const ddayText = dday == null ? '' : dday >= 0 ? ` (D-${dday})` : ` (기한 경과 ${-dday}일)`;
       // 성벽까지: 시안 규약 음수=여유. 뚫림(현재가 < 성벽)은 위험 표기로 분기(군사 지적 — 여유로 오독 방지)
       const wallText = r.stopDistance == null
-        ? `${terms.TERMS.no_quotes}${cs.quoteAt ? `(마지막 ${esc(String(cs.quoteAt))})` : ''}`
+        ? `${terms.TERMS.no_quotes}${cs.quoteAt ? `(마지막 ${esc(kstHM(cs.quoteAt) || String(cs.quoteAt))})` : ''}`
         : r.stopDistance >= 0
           ? `-${esc(String(r.stopDistance))}% 여유`
           : `<span class="neg"><b>뚫림 ${esc(String(-r.stopDistance))}% — 읍참마속(손절 규칙) 판정 필요</b></span>`;
-      H.push(`<div class="line">${terms.TERMS.wall}까지 ${wallText}` +
-        `${r.flagDistance != null ? ` · ${terms.TERMS.flag}까지 ${r.flagDistance > 0 ? '+' : ''}${esc(String(r.flagDistance))}%` : ''}` +
+      // 깃발 표기(지령 017 단계 7): 돌파(현재가 ≥ 깃발, flagDistance ≤ 0)면 '깃발 돌파 +x%'
+      const flagText = r.flagDistance == null ? ''
+        : r.flagDistance > 0
+          ? ` · ${terms.TERMS.flag}까지 +${esc(String(r.flagDistance))}%`
+          : r.flagDistance === 0
+            ? ` · <span class="pos"><b>${terms.TERMS.flag} 도달</b></span>`
+            : ` · <span class="pos"><b>${terms.TERMS.flag} 돌파 +${esc(String(-r.flagDistance))}%</b></span>`;
+      H.push(`<div class="line">${terms.TERMS.wall}까지 ${wallText}` + flagText +
         `${r.deadline ? ` · 퇴각 기한 ${esc(r.deadline)}${ddayText}` : ''}</div>`);
       H.push('</div>');
     }
     H.push(cs.quoteAt
-      ? `<p class="m">시세 기준: ${esc(String(cs.quoteAt))} (그림자 최근 조회 — 실시간 아님)</p>`
+      ? `<p class="m">시세 기준: ${esc(kstHM(cs.quoteAt) || String(cs.quoteAt))} KST (그림자 최근 조회 — 실시간 아님)</p>`
       : `<p class="m">${terms.TERMS.no_quotes} — 그림자 기동 후 연결</p>`);
   }
   H.push('</div>');
@@ -182,13 +205,32 @@ function render(data, opts2, extras) {
     H.push('<p class="muted">오늘 안건 없음 — 결정할 것이 있는 날에만 열린다</p>');
   } else {
     H.push('<div class="rows">');
+    // 신뢰도 칸(지령 017 단계 7): 책사별 실력 신뢰도 — entry 안건은 타이밍, hold 안건은 방향
+    let reliability = null;
+    try { reliability = council.computeReliability(opts2); } catch (e) { /* 집계 결손 — 생략 */ }
+    const relOf = (advisor, agendaType) => {
+      const bucket = agendaType === 'hold' ? 'direction' : 'timing';
+      const b = reliability && reliability[advisor] && reliability[advisor][bucket];
+      if (!b) return '';
+      return ` ${Math.round(b.rel * 100)}%${b.provisional ? '*' : ''}`; // * = 표본 10건 미만(참고 수준)
+    };
+    const voteChip = (v, agendaType) => {
+      const cls = (v.stance === '출병' || v.stance === '보유') ? ' go' : (v.stance === '반대' || v.stance === '회군') ? ' no' : '';
+      return `<span class="v${cls}">${esc(v.advisor)} ${esc(v.stance)}${esc(relOf(v.advisor, agendaType))}</span>`;
+    };
     for (const a of cc.agendas) {
       H.push(`<div class="row"><span>${esc(a.label)}</span><span class="m">${a.decision ? `주군 결정: ${esc(a.decision)}` : a.synthesis ? `제갈량: ${esc(a.synthesis)}` : ''}</span></div>`);
-      H.push('<div class="votes">' + a.votes.map((v) => {
-        const cls = (v.stance === '출병' || v.stance === '보유') ? ' go' : (v.stance === '반대' || v.stance === '회군') ? ' no' : '';
-        return `<span class="v${cls}">${esc(v.advisor)} ${esc(v.stance)}</span>`;
-      }).join('') + '</div>');
+      // 견습 줄 분리(지령 017 단계 7): 정식 7인 줄 + 견습 참고 줄(표결 미반영)
+      const regular = a.votes.filter((v) => !v.apprentice);
+      const apprentices = a.votes.filter((v) => v.apprentice);
+      H.push('<div class="votes">' + regular.map((v) => voteChip(v, a.agendaType)).join('') + '</div>');
+      if (apprentices.length > 0) {
+        H.push('<div class="votes"><span class="v" style="background:none;color:#8a8070">견습(참고·표결 제외)' +
+          `${a.apprenticeSum != null ? ` 합계 ${a.apprenticeSum >= 0 ? '+' : ''}${esc(String(a.apprenticeSum))}` : ''}:</span>` +
+          apprentices.map((v) => voteChip(v, a.agendaType)).join('') + '</div>');
+      }
     }
+    if (reliability) H.push('<p class="m">신뢰도 = (적중+5)/(채점+10), * = 표본 10건 미만(참고 수준)</p>');
     H.push('</div>');
   }
   H.push('</div>');
@@ -653,10 +695,15 @@ function renderCouncilMerit(opts) {
   }
   if (names.length > 0) {
     H.push('<section><table><tr><th>책사</th><th>관직</th><th>가중</th><th>판정</th><th>적중률</th><th>최근 10건</th><th>비고</th></tr>');
-    for (const n of names.sort()) {
+    // 견습(주유·사마의·서서)은 관직 체계 밖 — 표기 분리(지령 017 단계 7): 자동 승진 없음, 10건+ 뒤 군주 심사
+    const isApprentice = (n) => council.ADVISORS_APPRENTICE.includes(n);
+    for (const n of names.sort((a, b) => (isApprentice(a) - isApprentice(b)) || a.localeCompare(b))) {
       const r = ranks[n];
       const badge = r.counted < 10 ? ' <b>[참고 수준 — 표본 10건 미만]</b>' : '';
-      H.push(`<tr><td>${esc(n)}</td><td>${esc(r.label || r.rank)}</td><td class="num">x${esc(String(r.weight))}</td>` +
+      const app = isApprentice(n);
+      H.push(`<tr><td>${esc(n)}${app ? ' <small>(견습)</small>' : ''}</td>` +
+        `<td>${app ? `견습${r.counted >= 10 ? ' — 군주 심사 대상' : ''}` : esc(r.label || r.rank)}</td>` +
+        `<td class="num">${app ? 'x0(표결 제외)' : 'x' + esc(String(r.weight))}</td>` +
         `<td class="num">${esc(String(r.counted))}건</td><td class="num">${r.hit_rate != null ? esc(String(r.hit_rate)) + '%' : '-'}</td>` +
         `<td class="num">${r.recent10_hit_rate != null ? esc(String(r.recent10_hit_rate)) + '%' : '-'}</td><td>${badge}</td></tr>`);
     }

@@ -406,3 +406,60 @@ test('지령016: 빈 전공 — 아직 전공 없음 문구·용어 반영', asy
     });
   } finally { rm(dir); }
 });
+
+// ===== 지령 017 단계 7: 칩 판정 시각·깃발 돌파·KST 시세 시각·견습 줄 분리·신뢰도 =====
+test('지령017-7: 칩 판정 시각 MM/DD HH:MM·깃발 돌파 +x%·시세 KST HH:MM', async () => {
+  const dir = makeTmpDir();
+  try {
+    seed(dir, {
+      positions: [
+        { id: 'p1', account_type: 'paper', nation: 'wi', symbol: '458870', qty: 18, avg_price: 13250, stop_price: 12500, target_price: 14000, deadline: '2026-12-10', status: 'open' },
+      ],
+    });
+    // 시장 스냅샷(판정 시각 08:31 KST)
+    fs.mkdirSync(path.join(dir, 'market_snapshot'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'market_snapshot', '2026-11-25.json'), JSON.stringify({
+      snapshot_date: '2026-11-25', weather: 'cloud',
+      signals: [{ on: true }, { on: false }, { on: false }, { on: false }, { on: false }, { on: false }],
+      kospi_close: 4000, created_at: '2026-11-24T23:31:00.000Z', // = 11/25 08:31 KST
+    }), 'utf8');
+    // 시세: 깃발(14,000) 돌파 — 14,570 (돌파 +3.9%)
+    fs.mkdirSync(path.join(dir, 'market_cache'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'market_cache', 'quotes_latest.json'),
+      JSON.stringify({ updated_at: '2026-11-25T06:08:58.000Z', quotes: { '458870': 14570 } }), 'utf8'); // = 15:08 KST
+    await withServer(dir, {}, async (srv) => {
+      const { body } = await request(srv.port);
+      assert.match(body, /11\/25 08:31 판정/, '칩 판정 시각');
+      assert.match(body, /깃발 돌파 \+/, '돌파 표기');
+      assert.ok(!/깃발까지 -/.test(body), '돌파를 음수 거리로 표기하지 않음');
+      assert.match(body, /15:08/, '시세 기준 KST HH:MM');
+      assert.ok(!/T06:08:58/.test(body), 'ISO 원문 노출 금지');
+    });
+  } finally { rm(dir); }
+});
+
+test('지령017-7: 군막 회의 — 견습 줄 분리(표결 제외 표기)·신뢰도 칸', async () => {
+  const dir = makeTmpDir();
+  try {
+    seed(dir, {});
+    const council = require('../src/council');
+    const mk = (advisor, stance, extra) => Object.assign({
+      id: `CV-20261125-${advisor}`, date: '2026-11-25', agenda_id: 'AG-1', ticker: '005930', name: '삼성전자',
+      agenda_type: 'entry', advisor, stance, confidence: 3, rationale: 'x', source: 'rule',
+      rank_at_time: { rank: 'jongsa', weight: 1 }, score_result: 'pending', created_at: '2026-11-25T08:31:00+09:00',
+    }, extra || {});
+    council.appendLines([
+      mk('곽가', '출병'), mk('법정', '관망'), mk('가후', '관망'),
+      mk('주유', '관망', { apprentice: true, rank_at_time: { rank: 'apprentice', weight: 0 } }),
+      mk('서서', '반대', { apprentice: true, rank_at_time: { rank: 'apprentice', weight: 0 } }),
+      mk('제갈량', '관망', { source: 'synthesis', apprentice_sum: -1.5 }),
+    ], { dataDir: dir });
+    await withServer(dir, {}, async (srv) => {
+      const { body } = await request(srv.port);
+      assert.match(body, /견습\(참고·표결 제외\)/, '견습 줄 분리');
+      assert.match(body, /합계 -1\.5/, '견습 참고 합계 표시');
+      assert.match(body, /신뢰도 = \(적중\+5\)\/\(채점\+10\)/, '신뢰도 설명');
+      assert.match(body, /곽가 출병 50%\*/, '신뢰도 칸(기본 50%·참고 수준 *)');
+    });
+  } finally { rm(dir); }
+});

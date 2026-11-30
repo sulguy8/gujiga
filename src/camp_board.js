@@ -195,6 +195,7 @@ function marketChips(opts) {
       signalsOn: Array.isArray(j.signals) ? j.signals.filter((s) => s.on).length : null,
       signalsTotal: Array.isArray(j.signals) ? j.signals.length : 6,
       kospiClose: j.kospi_close != null ? j.kospi_close : null,
+      judgedAt: j.created_at || null, // 판정 시각(지령 017 단계 7 — 칩에 'MM/DD HH:MM 판정' 표시용)
     };
   } catch (e) {
     return null;
@@ -223,14 +224,20 @@ function councilToday(opts) {
       return {
         agendaId: id,
         date: first.date,
+        agendaType: first.agenda_type || 'entry', // 신뢰도 칸의 분류(타이밍/방향) 선택용
         label: first.ticker
           ? `${first.name || symbols.nameOf(first.ticker, opts) || first.ticker}(${first.ticker}) ${first.agenda_type === 'hold' ? '보유 점검' : '진입 검토'}`
           : (first.agenda_label || '복합 안건'),
         votes: items.filter((r) => r.advisor !== '제갈량').map((r) => {
           const am = amends.get(`${id}|${r.advisor}`);
-          return { advisor: r.advisor, stance: (r.raw_view || (am && am.raw_view)) ? '모름' : r.stance };
+          return {
+            advisor: r.advisor,
+            stance: (r.raw_view || (am && am.raw_view)) ? '모름' : r.stance,
+            apprentice: r.apprentice === true, // 견습 줄 분리 표시(지령 017 단계 7)
+          };
         }),
         synthesis: syn ? syn.stance : (a && a.pick) || null,
+        apprenticeSum: syn && syn.apprentice_sum != null ? syn.apprentice_sum : null, // 견습 참고 합계
         decision: a && a.decision_pick ? a.decision_pick : null,
       };
     });
