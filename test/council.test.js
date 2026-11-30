@@ -371,3 +371,29 @@ test('단계4-4: 서서 매물벽 — 52주 고점 부근 + 신용 8% = 악재 2
     assert.match(seosu.rationale, /매물벽/);
   } finally { rm(dir); }
 });
+
+// ===== 지령 017 단계 2: 법정 종목별 수급 — 완전 판정(iq 1.0) =====
+test('단계2: 법정 — 종목 쌍끌이(외국인·기관 2일+) + 추세 상승 → 출병 conf3·iq 1.0, 결측이면 제한 판정 0.75', async () => {
+  const dir = makeTmpDir();
+  try {
+    // 쌍끌이 출병
+    const a1 = agenda({ id: 'AG-SI', inputs: Object.assign(agenda().inputs, { stockInvestor: { foreignStreak: 3, organStreak: 2 } }) });
+    await run(dir, [a1]);
+    const b1 = readVerdicts(dir).find((r) => r.agenda_id === 'AG-SI' && r.advisor === '법정');
+    assert.equal(b1.stance, '출병');
+    assert.equal(b1.confidence, 3, '쌍끌이 확신 3');
+    assert.equal(b1.input_quality, 1.0, '완전 판정');
+    assert.match(b1.rationale, /쌍끌이/);
+    // 동반 이탈 — hold면 회군
+    const a2 = agenda({ id: 'AG-SI2', agenda_type: 'hold', inputs: Object.assign(agenda({ agenda_type: 'hold' }).inputs, { bars: downBars(), stockInvestor: { foreignStreak: -2, organStreak: -3 } }) });
+    await run(dir, [a2]);
+    const b2 = readVerdicts(dir).find((r) => r.agenda_id === 'AG-SI2' && r.advisor === '법정');
+    assert.equal(b2.stance, '회군', '보유 점검 동반 이탈');
+    // 결측이면 기존 제한 판정 유지
+    const a3 = agenda({ id: 'AG-SI3' });
+    await run(dir, [a3]);
+    const b3 = readVerdicts(dir).find((r) => r.agenda_id === 'AG-SI3' && r.advisor === '법정');
+    assert.equal(b3.input_quality, 0.75, '종목 수급 결측 — 제한 판정');
+    assert.match(b3.rationale, /제한 판정/);
+  } finally { rm(dir); }
+});

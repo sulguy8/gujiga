@@ -80,6 +80,13 @@ function fakeKisServer(overrides) {
           { stck_bsop_date: '20261124', stck_oprc: '60500', stck_hgpr: '61100', stck_lwpr: '60200', stck_clpr: '61000', acml_vol: '1000000' },
         ] });
       }
+      if (u.pathname.endsWith('/quotations/inquire-investor')) {
+        return reply({ rt_cd: '0', msg1: '정상', output: [
+          { stck_bsop_date: '20261127', frgn_ntby_qty: '1200', orgn_ntby_qty: '800', prsn_ntby_qty: '-2000' },
+          { stck_bsop_date: '20261126', frgn_ntby_qty: '500', orgn_ntby_qty: '300', prsn_ntby_qty: '-800' },
+          { stck_bsop_date: '20261125', frgn_ntby_qty: '-100', orgn_ntby_qty: '50', prsn_ntby_qty: '50' },
+        ] });
+      }
       if (u.pathname.endsWith('/trading/inquire-balance')) {
         return reply({ rt_cd: '0', msg1: '정상', output1: [{ prdt_name: '삼성전자', pdno: '005930', hldg_qty: '3', pchs_avg_pric: '61000', prpr: '61500', evlu_pfls_amt: '1500', evlu_pfls_rt: '0.82' }], output2: [{ dnca_tot_amt: '400000', prvs_rcdl_excc_amt: '400000', tot_evlu_amt: '584500' }] });
       }
@@ -191,6 +198,24 @@ test('시나리오2~5: order/modify/cancel/fills/balance — 모의 TR ID·파�
     const rvse = s.mockSrv.received.filter((r) => r.path.endsWith('order-rvsecncl'));
     assert.equal(rvse[0].body.RVSE_CNCL_DVSN_CD, '01', '정정 01');
     assert.equal(rvse[1].body.RVSE_CNCL_DVSN_CD, '02', '취소 02');
+  } finally {
+    await teardown(s);
+  }
+});
+
+// ===== 지령 017 단계 2: 종목별 투자자 매매동향(법정 수급) =====
+test('investorByStock: TR FHKST01010900·J시장 — 최신 먼저·외국인/기관 순매수량', async () => {
+  const s = await setup();
+  try {
+    const rows = await s.api.investorByStock('005930', 10);
+    assert.equal(rows[0].date, '2026-11-27', '최신 먼저');
+    assert.equal(rows[0].foreign, 1200);
+    assert.equal(rows[0].organ, 800);
+    assert.equal(rows[2].foreign, -100);
+    const rec = s.mockSrv.received.find((r) => r.path.endsWith('/quotations/inquire-investor'));
+    assert.equal(rec.trId, 'FHKST01010900', '종목 투자자 TR');
+    assert.equal(rec.query.FID_COND_MRKT_DIV_CODE, 'J');
+    assert.equal(rec.query.FID_INPUT_ISCD, '005930');
   } finally {
     await teardown(s);
   }

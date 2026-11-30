@@ -108,11 +108,37 @@ function adviseBeopjeong(agenda) {
   const inp = agenda.inputs || {};
   const streak = inp.marketForeignStreak;
   const bars = inp.bars;
-  if (typeof streak !== 'number' || !Array.isArray(bars) || bars.length < 6) return null;
+  if (!Array.isArray(bars) || bars.length < 6) return null;
   const closes = bars.map((b) => b.close);
   const trend5 = closes[closes.length - 1] - closes[closes.length - 6];
   const hold = agenda.agenda_type === 'hold';
-  // 종목별 수급 TR 확정 전 '제한 판정' — 입력 품질 0.75(일부 미확인, 지령 017)
+
+  // 종목별 수급(지령 017 단계 2 — TSK-029와 같은 되먹임 구조): 외국인·기관 연속 순매수(+)/순매도(-)
+  // 일수가 주어지면 '완전 판정'(입력 품질 1.0). 쌍끌이(둘 다 2일+)가 가장 세다.
+  const si = inp.stockInvestor;
+  if (si && typeof si.foreignStreak === 'number' && typeof si.organStreak === 'number') {
+    const f = si.foreignStreak;
+    const o = si.organStreak;
+    const tag = si.unverified ? ' (수급 TR 실응답 확인 전)' : ''; // 미검증 표기 — 장부에 남겨 사후 추적(관례)
+    const mkt = (typeof streak === 'number' ? ` (시장 전체 외국인 ${streak >= 0 ? '+' : ''}${streak}일)` : '') + tag;
+    if (f >= 2 && o >= 2 && trend5 > 0) {
+      return { stance: '출병', confidence: 3, rationale: `종목 수급 쌍끌이: 외국인 ${f}일·기관 ${o}일 연속 순매수 + 5일 추세 상승${mkt}` };
+    }
+    if (f <= -2 && o <= -2 && trend5 < 0) {
+      const r = `종목 수급 동반 이탈: 외국인 ${-f}일·기관 ${-o}일 연속 순매도 + 5일 추세 하락${mkt}`;
+      return { stance: hold ? '회군' : '반대', confidence: 3, rationale: r };
+    }
+    if ((f >= 2 || o >= 2) && trend5 > 0) {
+      return { stance: '출병', confidence: 2, rationale: `종목 수급: ${f >= 2 ? `외국인 ${f}일` : `기관 ${o}일`} 연속 순매수 + 5일 추세 상승${mkt}` };
+    }
+    // 매도 단독(한쪽만 순매도)은 관망 유지 — 반대는 쌍끌이 이탈만(보수적 비대칭, 2026-11-30 구현 결정.
+    // 매수 단독은 출병 conf2인 것과 비대칭이나, 센 판정(반대·회군)은 더 강한 근거를 요구하는 취지).
+    const lean = (f >= 2 && o >= 2) ? '순매수 쏠림 있으나 5일 추세 미상승' : `뚜렷한 쏠림 없음(외국인 ${f}·기관 ${o}일)`;
+    return { stance: '관망', confidence: 2, rationale: `종목 수급 ${lean}${mkt}` };
+  }
+
+  // 종목별 수급 결측 시 기존 '제한 판정'(시장 전체) — 입력 품질 0.75(일부 미확인, 지령 017)
+  if (typeof streak !== 'number') return null;
   if (streak >= 2 && trend5 > 0) {
     return { stance: '출병', confidence: 2, rationale: `제한 판정(시장 전체 수급): 외국인 ${streak}일 연속 순매수 + 5일 추세 상승`, input_quality: 0.75 };
   }

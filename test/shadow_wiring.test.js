@@ -242,3 +242,46 @@ test('배선3b: deadline 경과 미매도 → 15:06에 closeTrade(기한 이행 
     await down(s);
   }
 });
+
+// ===== 지령 017 단계 2: 종목별 수급 주입(streak 계산·당일 제외·NaN 가드·실패 폴백) =====
+test('단계2 주입: 연속 일수 계산 — 부호 혼합 중단·당일 행 제외·NaN 중단·조회 실패 미주입', async () => {
+  const shadow = require('../src/shadow');
+  const state = require('../src/state');
+  const dir = makeTmpDir();
+  try {
+    state.write('positions', [
+      { symbol: '005930', status: 'open', stop_price: 10000, name: 'A' },
+      { symbol: '000660', status: 'open', stop_price: 10000, name: 'B' },
+    ], { dataDir: dir });
+    const bars60 = Array.from({ length: 60 }, (_, i) => ({ close: 10000 + i * 10 }));
+    const byStock = {
+      // 최신 먼저: 당일(11-30) 잠정 0 행 → 제외돼야 streak가 안 끊김. 이후 +2일 연속, 3일째 부호 반전.
+      '005930': [
+        { date: '2026-11-30', foreign: 0, organ: 0 },
+        { date: '2026-11-28', foreign: 500, organ: 300 },
+        { date: '2026-11-27', foreign: 200, organ: 100 },
+        { date: '2026-11-26', foreign: -100, organ: NaN }, // 부호 반전·NaN — 여기서 중단
+      ],
+    };
+    const agendas = await shadow.buildCouncilAgendas('2026-11-30', {
+      dataDir: dir, now: '2026-11-30T10:00:00+09:00',
+      providers: {
+        quote: () => ({ price: 10090 }), // 성벽까지 0.9% — hold 안건 성립
+        dailyBars: async () => bars60,
+        stockInvestor: async (sym) => {
+          if (sym === '000660') throw new Error('조회 실패');
+          return byStock[sym];
+        },
+      },
+    });
+    const a1 = agendas.find((a) => a.ticker === '005930');
+    assert.deepEqual(
+      { f: a1.inputs.stockInvestor.foreignStreak, o: a1.inputs.stockInvestor.organStreak },
+      { f: 2, o: 2 },
+      '당일 제외 후 +2일 연속, 반전·NaN에서 중단'
+    );
+    assert.equal(a1.inputs.stockInvestor.unverified, true, 'TR 실응답 확인 전 표기');
+    const a2 = agendas.find((a) => a.ticker === '000660');
+    assert.ok(a2 && a2.inputs.stockInvestor === undefined, '조회 실패 — 미주입(제한 판정 유지)');
+  } finally { rm(dir); }
+});

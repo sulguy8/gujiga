@@ -83,11 +83,13 @@ async function buildProviders() {
       if (todayFills == null) throw new Error('체결조회 미선행');
       return todayFills;
     },
+    // 법정 종목별 수급(지령 017 단계 2 — 조회 전용, TR 실응답 확인 전 '(미검증-실응답)')
+    stockInvestor: async (symbol) => gate.query('real', 'investorByStock', [symbol, 10], gateOpts),
     // 책사단 안건 입력용 일봉(곽가 이동평균·법정 추세 — 조회 전용).
     // 180은 달력일(주말·휴장 포함) — 거래일 봉 약 120개 확보해 MA60 기울기(70봉+)까지 계산 가능.
     dailyBars: async (symbol) => gate.query('real', 'dailyCandle', [symbol, 180], gateOpts),
     // 약식 책사 회의(지령 017 단계 5)용 지수 당일 등락 — 코스피 지수 일봉 2개(조회 전용).
-    // 외국인 동향(investorNet)은 수급 TR 연결(지령 017 단계 2) 전까지 null — 법정 한 단어 생략.
+    // investorNet(시장 전체 외국인 한 단어)은 별도 범위 — 종목별 수급(단계 2)과 무관하게 아직 null.
     indexTrend: async () => {
       const bars = await gate.query('real', 'dailyIndexCandle', ['0001', 5], gateOpts);
       if (!bars || bars.length < 2) return null;

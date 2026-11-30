@@ -418,6 +418,41 @@ async function buildCouncilAgendas(date, opts) {
     });
     entries++;
   }
+  // 종목별 수급 주입(지령 017 단계 2): 법정 완전 판정용 — 외국인·기관 연속 순매수(+)/순매도(-) 일수.
+  // 공급자 없거나 조회 실패면 필드 미주입(법정은 기존 '제한 판정' iq 0.75 유지).
+  if (opts.providers && typeof opts.providers.stockInvestor === 'function') {
+    // 연속 일수: 최신부터 같은 부호가 이어지는 길이(0이면 중단). 순매수 +n / 순매도 -n.
+    // NaN 가드(군사 지적 2026-11-30): 미검증 TR의 필드 부재가 NaN이 되면 '동반 이탈' 오판정 —
+    // 유한수가 아니면 그 자리에서 중단한다.
+    const streakOf = (rows, key) => {
+      let n = 0;
+      let sign = 0;
+      for (const r of rows) { // rows는 최신 먼저
+        const v = r[key];
+        if (!Number.isFinite(v) || v === 0) break;
+        const s = v > 0 ? 1 : -1;
+        if (sign === 0) sign = s;
+        if (s !== sign) break;
+        n++;
+      }
+      return sign * n;
+    };
+    for (const a of agendas) {
+      if (!Array.isArray(a.inputs.bars)) continue; // 일봉 결측이면 법정은 어차피 폴백 — TR 호출 낭비 방지
+      try {
+        const all = await opts.providers.stockInvestor(a.ticker);
+        // 당일(장중 잠정치) 행 제외 — 늦은 회차에서 잠정 0이 streak를 끊는 왜곡 방지(군사 지적)
+        const rows = (Array.isArray(all) ? all : []).filter((r) => r.date < date);
+        if (rows.length > 0) {
+          a.inputs.stockInvestor = {
+            foreignStreak: streakOf(rows, 'foreign'), organStreak: streakOf(rows, 'organ'),
+            unverified: true, // TR FHKST01010900 실응답 확인 전(미검증-실응답) — 확인 후 이 줄 제거(관례: 태그 해제 지령)
+          };
+        }
+      } catch (e) { /* 조회 실패 — 제한 판정 유지 */ }
+    }
+  }
+
   // DART 공시 주입(지령 017 단계 1): 장송(disclosures)·서서(supply — CB·보호예수) 입력.
   // 수집이 없거나 '당일분이 아니면' 필드 자체를 두지 않는다(장송 '정보 없음'·서서 '확인 필요' 유지
   // — 구 데이터로 dartEnabled가 켜지는 것 방지, 군사 지적 2026-11-30).
@@ -821,4 +856,4 @@ async function runOnce(opts) {
   return { trading: true, date, ran, missed };
 }
 
-module.exports = { runOnce, updateSoxWindow, compareWithAside, watchSorties, runSnapshot, syncSignal1FromAside, JOBS };
+module.exports = { runOnce, updateSoxWindow, compareWithAside, watchSorties, runSnapshot, syncSignal1FromAside, buildCouncilAgendas, JOBS };

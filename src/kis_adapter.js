@@ -231,6 +231,27 @@ async function make(env, opts) {
       return rows.slice(0, days || 10);
     },
 
+    // 종목별 투자자 매매동향(일별) — 법정 종목 수급(지령 017 단계 2).
+    // TR FHKST01010900('주식현재가 투자자') — 한투 공식 문서 기준. '(미검증-실응답)':
+    // 실전(real) 경유 첫 실조회(run-shadow 배선 — dailyCandle과 동일 관례)에서
+    // rt_cd·필드명(frgn_ntby_qty·orgn_ntby_qty) 확인 전까지 태그 유지. field 표식으로 실관찰.
+    async investorByStock(code, days) {
+      const j = await call('GET', '/uapi/domestic-stock/v1/quotations/inquire-investor', 'FHKST01010900', {
+        FID_COND_MRKT_DIV_CODE: 'J', FID_INPUT_ISCD: code,
+      });
+      if (j.rt_cd !== '0') throw new Error('종목 투자자 조회 실패 ' + (j.msg1 || '').trim());
+      const rows = (j.output || []).filter((x) => x.stck_bsop_date).map((x) => ({
+        date: `${x.stck_bsop_date.slice(0, 4)}-${x.stck_bsop_date.slice(4, 6)}-${x.stck_bsop_date.slice(6, 8)}`,
+        foreign: +x.frgn_ntby_qty, // 외국인 순매수량(주)
+        organ: +x.orgn_ntby_qty, // 기관 순매수량(주)
+        person: x.prsn_ntby_qty != null ? +x.prsn_ntby_qty : null,
+        // 실관찰용 표식(investorDaily 관례): 실제 응답에 어느 필드가 있었는지 — 값 아님
+        field: x.frgn_ntby_qty != null ? 'frgn_ntby_qty' : 'none',
+      }));
+      rows.sort((a, b) => b.date.localeCompare(a.date)); // 최신 먼저
+      return rows.slice(0, days || 10);
+    },
+
     // 잔고
     async balance() {
       const j = await call('GET', '/uapi/domestic-stock/v1/trading/inquire-balance', tr.bal, {
