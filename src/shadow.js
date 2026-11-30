@@ -27,6 +27,7 @@ const ledger = require('./ledger');
 const state = require('./state');
 const paths = require('./paths');
 const scout = require('./scout');
+const scoutCouncil = require('./scout_council');
 const preclose = require('./preclose');
 const gunshi = require('./gunshi');
 const market = require('./market');
@@ -692,7 +693,31 @@ async function runOnce(opts) {
         pending.push(send(opts, { kind: 'alert_lost', title: '정찰 두절 경고', body: `시세 연속 ${e.streak}회 실패` }));
       }
     };
-    scout.runScout({ dataDir: opts.dataDir, now: opts.now, providers: { quote: opts.providers.quote }, notify: hook });
+    const sr = scout.runScout({ dataDir: opts.dataDir, now: opts.now, providers: { quote: opts.providers.quote }, notify: hook });
+    // 약식 책사 회의(지령 017 단계 5): [액션 필요] 회차의 보고 성(최대 2개)만 숫자 판정 —
+    // AI 0회·주문 0·공식 채점 제외, 기록은 scout_last.json. 일봉 공급자 없으면 생략.
+    if (sr && Array.isArray(sr.miniTargets) && sr.miniTargets.length > 0 && opts.providers.dailyBars) {
+      try {
+        const idx = opts.providers.indexTrend ? await opts.providers.indexTrend() : null;
+        const mini = await scoutCouncil.runMiniCouncil(sr.miniTargets, {
+          dataDir: opts.dataDir, now: opts.now,
+          fetchData: async (t) => {
+            const bars = await opts.providers.dailyBars(t.symbol); // 실패 시 예외 → 그 성 건너뜀
+            return {
+              // 가격은 척후가 방금 조회한 현재가(명세) — 일봉 당일 봉 포함 여부와 무관하게 실시간 기준
+              bars, price: t.price != null ? t.price : bars[bars.length - 1].close,
+              indexChgPct: idx ? idx.chgPct : null, investorNet: idx ? idx.investorNet : null,
+            };
+          },
+        });
+        for (const j of mini.judged) {
+          const line = Object.entries(j.votes).map(([k, v]) => `${k} ${v}`).join(' · ');
+          pending.push(send(opts, { kind: 'mini_council', title: `약식 회의: ${j.code}`, body: `${line} → ${j.result}` }));
+        }
+      } catch (e) {
+        // 약식 회의 실패는 척후 본대를 막지 않는다(조용히 생략 — 공식 판정 아님)
+      }
+    }
     await Promise.all(pending);
     ran.push('scout');
   }

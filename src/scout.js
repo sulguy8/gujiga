@@ -102,8 +102,27 @@ function runScout(opts) {
     append(dataDir, Object.assign({ type: 'report', date, created_at: nowIso }, r), opts);
     notify(Object.assign({ kind: 'report' }, r));
   }
+
+  // 약식 책사 회의 대상(지령 017 단계 5 / spec_scout 6절): [액션 필요] 회차의 보고 성.
+  // 일봉 조회가 비동기(네이버 JSON)라 실행은 호출자(그림자)가 scout_council.runMiniCouncil로 한다
+  // — runScout 자체는 동기 유지(기존 호출부 보존). 같은 성이 두 조건(성벽+깃발)으로 보고돼도 1회만.
+  const seen = new Set();
+  const miniTargets = [];
+  for (const r of reports) {
+    if (seen.has(r.symbol)) continue;
+    seen.add(r.symbol);
+    const p = positions.find((x) => x.symbol === r.symbol) || {};
+    // 기한 D-일수는 여기서 산출(positions엔 deadline 날짜 문자열만 있음).
+    // 최고 평가익 50% 반납(maxDrawbackPct)은 최고가 추적 데이터가 아직 없어 미연결 — 값이 주어지면만 판정.
+    const pos = Object.assign({}, p);
+    if (p.deadline && /^\d{4}-\d{2}-\d{2}$/.test(p.deadline)) {
+      pos.deadlineDdays = Math.round((new Date(`${p.deadline}T00:00:00`) - new Date(`${date}T00:00:00`)) / 864e5);
+    }
+    miniTargets.push({ symbol: r.symbol, kind: 'position', position: pos, hypothesis_ids: p.hypothesis_ids || [], price: r.price });
+  }
+
   append(dataDir, { type: 'tick', date, fail: false, fail_streak: 0, met, created_at: nowIso }, opts);
-  return { ran: true, fail: false, reports: reports.length, met };
+  return { ran: true, fail: false, reports: reports.length, met, miniTargets };
 }
 
 module.exports = { runScout };
