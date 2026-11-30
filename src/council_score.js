@@ -64,32 +64,31 @@ async function scoreVerdicts(today, opts) {
       const target = addTradingDays(r.date, h, opts);
       // 채점일 '다음 날'부터(target < today) — 당일 봉 종가 확정 불확실(군사 지적 2026-11-26)
       if (target >= today) continue;
-      if (r.stance === '관망') {
-        out.push({ type: 'score', verdict_id: r.id, horizon: h, score_result: 'excluded', rel_return: null, scored_at: today, reason: '관망 — 방향 판정 제외' });
-        continue;
-      }
-      if (!r.ticker) {
-        // 복합 안건(종목 없음)은 종가 조회 무의미 — 즉시 제외(무효 조회 반복 방지, 군사 지적)
-        out.push({ type: 'score', verdict_id: r.id, horizon: h, score_result: 'excluded', rel_return: null, scored_at: today, reason: '복합 안건 — 종목 없음, 채점 불가' });
-        continue;
-      }
-      const base = await officialClose(opts.closes, r.ticker, r.date);
-      const after = await officialClose(opts.closes, r.ticker, target);
+      // 채점 기준(군주 결정 2026-11-30 — Aside 명세 채택):
+      //  출병·보유 → 초과수익 > 0 적중 / 관망·반대·회군 → ≤ 0 적중(excluded 폐지, 관망도 집계).
+      //  시장 전체 안건(ticker 없음)은 KODEX 200 자체 수익률 방향으로 채점.
       const ibase = await officialClose(opts.closes, KODEX, r.date);
       const iafter = await officialClose(opts.closes, KODEX, target);
-      if (base == null || after == null || ibase == null || iafter == null) {
-        // 결측(비공식 출처 포함) — 채점일 + 5거래일 넘게 이어지면 포기, 아니면 pending 유지
+      let rel = null;
+      if (!r.ticker) {
+        if (ibase != null && iafter != null) rel = Math.round(((iafter / ibase) - 1) * 1000) / 10; // 지수 자체(%)
+      } else {
+        const base = await officialClose(opts.closes, r.ticker, r.date);
+        const after = await officialClose(opts.closes, r.ticker, target);
+        if (base != null && after != null && ibase != null && iafter != null) {
+          rel = Math.round(((after / base) - (iafter / ibase)) * 1000) / 10; // 상대 수익률(%p)
+        }
+      }
+      if (rel == null) {
+        // 결측(비공식 출처·조회 실패 포함) — 채점일 + 5거래일 넘게 이어지면 포기, 아니면 pending 유지
         const giveup = addTradingDays(r.date, h + GIVEUP_EXTRA_DAYS, opts);
         if (today > giveup) {
           out.push({ type: 'score', verdict_id: r.id, horizon: h, score_result: 'excluded', rel_return: null, scored_at: today, reason: `종가 결측(krx_official 기준·조회 실패 포함) ${h + GIVEUP_EXTRA_DAYS}거래일 초과` });
         }
         continue;
       }
-      const rel = Math.round(((after / base) - (iafter / ibase)) * 1000) / 10; // 상대 수익률(%p)
-      let result;
-      if (rel === 0) result = 'excluded';
-      else if (r.stance === '출병') result = rel > 0 ? 'hit' : 'miss';
-      else result = rel < 0 ? 'hit' : 'miss'; // 반대·회군
+      const bull = r.stance === '출병' || r.stance === '보유';
+      const result = bull ? (rel > 0 ? 'hit' : 'miss') : (rel <= 0 ? 'hit' : 'miss');
       out.push({ type: 'score', verdict_id: r.id, horizon: h, score_result: result, rel_return: rel, scored_at: today });
     }
   }
