@@ -463,3 +463,26 @@ test('지령017-7: 군막 회의 — 견습 줄 분리(표결 제외 표기)·�
     });
   } finally { rm(dir); }
 });
+
+// ===== 지령 018: KODEX 200(069500) '기준선 보유' 표시 =====
+test('지령018: 069500 보유 — 현황판 뱃지·논공행상 거래 행 기준선 표기', async () => {
+  const dir = makeTmpDir();
+  try {
+    seed(dir, {
+      positions: [
+        { id: 'p1', account_type: 'real', symbol: '069500', name: 'KODEX 200', qty: 1, avg_price: 79500, stop_price: 77500, target_price: 87000, deadline: '2027-01-29', status: 'open' },
+      ],
+    });
+    ledger.append('trade_result', {
+      id: 't1', date: '2026-11-28', symbol: '069500', pnl: 5000,
+      rationale_cited: true, wall_deadline_respected: true, violation_count: 0,
+      created_at: '2026-11-28T15:40:00+09:00',
+    }, { dataDir: dir });
+    await withServer(dir, {}, async (srv) => {
+      const home = await request(srv.port);
+      assert.match(home.body, /기준선 보유/, '현황판 뱃지');
+      const meritPage = await request(srv.port, { pathName: '/merit' });
+      assert.match(meritPage.body, /기준선 보유 — 절대 수익만/, '논공행상 표기');
+    });
+  } finally { rm(dir); }
+});

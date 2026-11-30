@@ -328,3 +328,19 @@ test('결정③: ticker 없음(시장 전체) — KODEX 200 자체 수익률 방
     assert.equal(ev[0].rel_return, 5, '지수 자체 수익률 기록');
   } finally { rm(dir); }
 });
+
+// ===== 지령 018: KODEX 200 자체(ticker=069500)도 지수 자체 방향으로 채점 =====
+test('지령018: ticker 069500 — 자기 자신 대비 0%p 왜곡 없이 지수 자체 수익률로 채점', async () => {
+  const dir = makeTmpDir();
+  try {
+    seedVerdict(dir, { id: 'CV-K1', ticker: '069500', name: 'KODEX 200', stance: '출병' });
+    const closes = closesFn({
+      '069500|2026-11-16': KRX(80000), '069500|2026-11-23': KRX(82400), // +3%
+    });
+    await scorer.scoreVerdicts('2026-11-25', { dataDir: dir, closes, calendarPath: calPath(dir) });
+    const ev = lines(dir).find((r) => r.type === 'score' && r.verdict_id === 'CV-K1' && (r.horizon || 5) === 5);
+    assert.ok(ev, '채점 이벤트 존재');
+    assert.equal(ev.score_result, 'hit', '출병 + 지수 자체 +3% → 적중(상대 0%p 왜곡 없음)');
+    assert.equal(ev.rel_return, 3, '지수 자체 수익률(%)');
+  } finally { rm(dir); }
+});

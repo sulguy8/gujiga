@@ -500,3 +500,84 @@ test('AC3: kis_adapter는 gate만 require하고, 주문 호출(.order/.modify/.c
     assert.ok(!/require\(['"]\.\.\/src\/kis_adapter['"]\)/.test(src), `bin/${f}: kis_adapter 직접 require 금지`);
   }
 });
+
+// ===== 지령 018: KODEX 200(069500) 실전 출병 준비 =====
+test('지령018: 069500 실전 — HYP-C2(가설) 10명 통과·11명 grade_cap 차단, 7단계 전부 통과', async () => {
+  const policy = { realOrderPolicy: { aside_chat: true, ui: false, ai: false, system: false } };
+  const kodexDraft = (troops) => ({
+    account_type: 'real', created_by: 'aside_chat', user_confirmed: true, reason: 'C2 타이밍 검증 — 군주 실행',
+    hypothesis_ids: ['HYP-C2'],
+    symbol: '069500', side: 'buy', entry_low: 79500, entry_high: 81000,
+    stop_price: 77500, target_price: 87000, deadline: '2027-01-29', troops, qty: 1, price: 79500,
+    nation: null,
+  });
+  // 상관 단계까지 실제 실행되도록 실전 보유 1성 + 무상관 일봉을 심는다(공허 통과 방지 — 군사 지적)
+  const trendK = Array.from({ length: 65 }, (_, i) => 10000 + i * 50 + (i % 2) * 30);
+  const flatK = Array.from({ length: 65 }, (_, i) => 50000 + ((i * 7) % 11) * 40);
+  const bootKodex = (cfg) => boot(Object.assign({
+    watchlist: [{ symbol: '005930', status: 'ready' }, { symbol: '069500', status: 'ready' }],
+    positions: [{ id: 'pk', account_type: 'real', symbol: '005930', qty: 1, avg_price: 60000, stop_price: 55000, status: 'open' }],
+    real: { balance: { cash: 900000, total: 1000000 }, candles: { '069500': flatK, '005930': trendK } },
+  }, cfg || {}));
+  const seedC2 = (dir) => state.write('hypothesis_book', {
+    items: [{ id: 'HYP-C2', code: 'C2', category: 'C', statement: '재진입 신호등', status: 'hypothesis', citable: true, evidence_count: 1, trade_count: 0, reference_only: true, created_at: 'x' }],
+  }, { dataDir: dir });
+
+  // (a) 가설 등급 상한 10명 — 정확히 10명은 통과(7단계+등급 검사 전부), 실전 전송 1건
+  const s = await bootKodex();
+  try {
+    seedC2(s.dir);
+    const r = await gate.submit(kodexDraft(10), Object.assign({}, s.opts, policy));
+    assert.equal(r.ok, true, 'HYP-C2 10명 — 통과');
+    assert.equal(s.realSrv.received.filter((x) => x.path.endsWith('order-cash')).length, 1, '실전 전송 1건');
+  } finally { await down(s); }
+
+  // (b) 11명 → grade_cap(가설 상한 10)
+  const s2 = await bootKodex();
+  try {
+    seedC2(s2.dir);
+    const r2 = await gate.submit(kodexDraft(11), Object.assign({}, s2.opts, policy));
+    assert.equal(r2.blocked, true);
+    assert.equal(r2.reason, 'grade_cap');
+    assert.equal(r2.detail.cap, 10, '가설 — 정찰대 10명 고정');
+    assert.equal(s2.realSrv.received.filter((x) => x.path.endsWith('order-cash')).length, 0, '전송 0');
+  } finally { await down(s2); }
+});
+
+test('지령018: ETF 상관 검사 — 특별 취급 없음(보유와 피어슨 60거래일), 고상관 차단·corr 보고', async () => {
+  const policy = { realOrderPolicy: { aside_chat: true, ui: false, ai: false, system: false } };
+  const mk = (troops) => ({
+    account_type: 'real', created_by: 'aside_chat', user_confirmed: true, reason: 'C2 검증',
+    hypothesis_ids: ['HYP-C2'], symbol: '069500', side: 'buy', entry_low: 79500, entry_high: 81000,
+    stop_price: 77500, target_price: 87000, deadline: '2027-01-29', troops, qty: 1, price: 79500, nation: null,
+  });
+  // 보유(실전) 005930과 일간 수익률 패턴 — 동일 패턴(상관 1.0) vs 무상관 패턴
+  const trend = Array.from({ length: 65 }, (_, i) => 10000 + i * 50 + (i % 2) * 30);
+  const flat = Array.from({ length: 65 }, (_, i) => 50000 + ((i * 7) % 11) * 40); // 교대 — 추세와 무상관
+  const seed = (dir) => {
+    state.write('hypothesis_book', { items: [{ id: 'HYP-C2', code: 'C2', category: 'C', statement: 's', status: 'hypothesis', citable: true, evidence_count: 1, trade_count: 0, reference_only: true, created_at: 'x' }] }, { dataDir: dir });
+    state.write('positions', [{ id: 'p1', account_type: 'real', symbol: '005930', qty: 1, avg_price: 60000, stop_price: 55000, status: 'open' }], { dataDir: dir });
+  };
+  // (a) 고상관(동일 패턴) → correlation 차단 + corr 수치 보고
+  const s = await boot({
+    watchlist: [{ symbol: '069500', status: 'ready' }],
+    real: { balance: { cash: 900000, total: 1000000 }, candles: { '069500': trend, '005930': trend } },
+  });
+  try {
+    seed(s.dir);
+    const r = await gate.submit(mk(10), Object.assign({}, s.opts, policy));
+    assert.equal(r.reason, 'correlation', 'ETF도 일반 종목과 동일 계산');
+    assert.ok(r.detail.corr >= 0.7, `피어슨 ${r.detail.corr} ≥ 0.7`);
+    assert.equal(r.detail.with, '005930');
+  } finally { await down(s); }
+  // (b) 무상관 → 통과
+  const s2 = await boot({
+    watchlist: [{ symbol: '069500', status: 'ready' }],
+    real: { balance: { cash: 900000, total: 1000000 }, candles: { '069500': flat, '005930': trend } },
+  });
+  try {
+    seed(s2.dir);
+    const r2 = await gate.submit(mk(10), Object.assign({}, s2.opts, policy));
+    assert.equal(r2.ok, true, '무상관 — 통과');
+  } finally { await down(s2); }
+});

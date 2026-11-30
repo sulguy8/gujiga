@@ -66,11 +66,12 @@ async function scoreVerdicts(today, opts) {
       if (target >= today) continue;
       // 채점 기준(군주 결정 2026-11-30 — Aside 명세 채택):
       //  출병·보유 → 초과수익 > 0 적중 / 관망·반대·회군 → ≤ 0 적중(excluded 폐지, 관망도 집계).
-      //  시장 전체 안건(ticker 없음)은 KODEX 200 자체 수익률 방향으로 채점.
+      //  시장 전체 안건(ticker 없음)과 KODEX 200 자체(069500 — 지령 018: 자기 자신 대비 0%p 왜곡 방지)는
+      //  지수 자체 수익률 방향으로 채점.
       const ibase = await officialClose(opts.closes, KODEX, r.date);
       const iafter = await officialClose(opts.closes, KODEX, target);
       let rel = null;
-      if (!r.ticker) {
+      if (!r.ticker || r.ticker === KODEX) {
         if (ibase != null && iafter != null) rel = Math.round(((iafter / ibase) - 1) * 1000) / 10; // 지수 자체(%)
       } else {
         const base = await officialClose(opts.closes, r.ticker, r.date);

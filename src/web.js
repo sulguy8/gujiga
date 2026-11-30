@@ -157,7 +157,10 @@ function render(data, opts2, extras) {
     H.push('<p class="muted">전군 주둔 중 — 점령한 성 없음</p>');
   } else {
     for (const r of cs.rows) {
-      const nm = r.name && r.name !== r.symbol ? `${esc(r.name)}` : esc(r.symbol);
+      // KODEX 200(069500)은 '기준선 보유'(지령 018) — 종목 선택이 아니라 C2 타이밍 검증.
+      // 지수 대비 초과수익은 늘 0이라 비교 무의미(절대 수익만 본다).
+      const nm = (r.name && r.name !== r.symbol ? `${esc(r.name)}` : esc(r.symbol))
+        + (r.symbol === '069500' ? ' <span class="badge">기준선 보유</span>' : '');
       const natKo = r.nation ? `${NATION_KO[r.nation] || esc(r.nation)}군 · ` : '';
       const hyp = (r.hypothesisIds || [])[0];
       H.push('<div class="castle">');
@@ -436,7 +439,8 @@ function renderMerit(opts) {
   for (const t of trades) {
     const q = merit.quadrantOf(Object.assign({}, t, { compliant: merit.isCompliant(t) }));
     const cls = q === 'honorable_defeat' ? 'q-honor' : q === 'true_failure' ? 'q-fail' : `q-${q}`;
-    H.push(`<tr><td>${esc(t.date || '')}</td><td>${esc(t.symbol || '')}</td><td class="num">${won(t.pnl)}원</td><td class="${cls}">${QUAD_KO[q]}</td></tr>`);
+    const baseTag = t.symbol === '069500' ? ' <small>(기준선 보유 — 절대 수익만, 지수 대비 제외)</small>' : ''; // 지령 018
+    H.push(`<tr><td>${esc(t.date || '')}</td><td>${esc(t.symbol || '')}${baseTag}</td><td class="num">${won(t.pnl)}원</td><td class="${cls}">${QUAD_KO[q]}</td></tr>`);
   }
   H.push('</table></section>');
   H.push('<p class="muted">판정 대기 확정: <a href="http://127.0.0.1:' + gatePort() + '/judgments">군주 판정 대기(관문)</a></p>');
