@@ -51,7 +51,8 @@ function evaluateC4(dailyBars, meta) {
   if (!(ma20 != null && price > ma20)) blockers.push('20일선 회복(종가) 아님');
 
   // 60일선 하락 둔화 — 명세 괄호 풀이 그대로 "최근 5일 하락폭이 직전 5일의 절반 이하"를
-  // 종가 기준으로 판정(2026-11-27 군주 상책). MA60 자체의 5봉 시프트로 재면 창에 남은
+  // 종가 기준으로 판정(2026-11-27 군주 상책, 종가 해석은 2026-11-30 군주 승인 — Aside 명세 동기화 완료).
+  // MA60 자체의 5봉 시프트로 재면 창에 남은
   // 급락 전 고점 봉들 때문에 -30% 낙폭 조건과 구조적으로 상충해 조건이 영구 비활성이 됨
   // — 종가 5일 하락폭이 명세 의도(급락 후 안정화)에 맞는 살아있는 지표다(보고에 해석 명시).
   const d1 = closes[closes.length - 6] - closes[closes.length - 1]; // 최근 5일(양수 = 하락)
@@ -127,7 +128,8 @@ async function searchCandidates(opts) {
     return out;
   }
   const rsLog = opts.rsLog || state.read('relative_strength_log', opts) || [];
-  const reboundDay = opts.reboundDay || null;
+  // 직전 반등일 소외 기록(C3 반증 — 예: 11/27 오리온·KT&G)도 장부에서 읽는다(없으면 미적용)
+  const reboundDay = opts.reboundDay || state.read('rebound_day', opts) || null;
   // 전수 평가 후 상위 최대 3개 — 침묵 탈락 없음(탈락 전원 rejected에 사유 기록)
   const passed = [];
   const rejected = [];

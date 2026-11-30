@@ -397,3 +397,19 @@ test('단계2: 법정 — 종목 쌍끌이(외국인·기관 2일+) + 추세 상
     assert.match(b3.rationale, /제한 판정/);
   } finally { rm(dir); }
 });
+
+// ===== 군주 결정(2026-11-30): 법정 매도 단독도 대칭 — 반대/회군 conf2 =====
+test('단계2 대칭: 한쪽만 2일+ 순매도 + 추세 하락 → entry 반대 conf2 / hold 회군 conf2', async () => {
+  const dir = makeTmpDir();
+  try {
+    const a1 = agenda({ id: 'AG-SYM', inputs: Object.assign(agenda().inputs, { bars: downBars(), stockInvestor: { foreignStreak: -3, organStreak: 1 } }) });
+    await run(dir, [a1]);
+    const b1 = readVerdicts(dir).find((r) => r.agenda_id === 'AG-SYM' && r.advisor === '법정');
+    assert.equal(b1.stance, '반대');
+    assert.equal(b1.confidence, 2, '매도 단독 — 쌍끌이(3)보다 약한 확신');
+    const a2 = agenda({ id: 'AG-SYM2', agenda_type: 'hold', inputs: Object.assign(agenda({ agenda_type: 'hold' }).inputs, { bars: downBars(), stockInvestor: { foreignStreak: 1, organStreak: -2 } }) });
+    await run(dir, [a2]);
+    const b2 = readVerdicts(dir).find((r) => r.agenda_id === 'AG-SYM2' && r.advisor === '법정');
+    assert.equal(b2.stance, '회군', 'hold는 회군');
+  } finally { rm(dir); }
+});

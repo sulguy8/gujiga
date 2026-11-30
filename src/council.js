@@ -131,8 +131,11 @@ function adviseBeopjeong(agenda) {
     if ((f >= 2 || o >= 2) && trend5 > 0) {
       return { stance: '출병', confidence: 2, rationale: `종목 수급: ${f >= 2 ? `외국인 ${f}일` : `기관 ${o}일`} 연속 순매수 + 5일 추세 상승${mkt}` };
     }
-    // 매도 단독(한쪽만 순매도)은 관망 유지 — 반대는 쌍끌이 이탈만(보수적 비대칭, 2026-11-30 구현 결정.
-    // 매수 단독은 출병 conf2인 것과 비대칭이나, 센 판정(반대·회군)은 더 강한 근거를 요구하는 취지).
+    // 매도 단독도 대칭(군주 결정 2026-11-30): 한쪽만 2일+ 순매도 + 추세 하락 → 반대(hold 회군) conf2
+    if ((f <= -2 || o <= -2) && trend5 < 0) {
+      const r = `종목 수급: ${f <= -2 ? `외국인 ${-f}일` : `기관 ${-o}일`} 연속 순매도 + 5일 추세 하락${mkt}`;
+      return { stance: hold ? '회군' : '반대', confidence: 2, rationale: r };
+    }
     const lean = (f >= 2 && o >= 2) ? '순매수 쏠림 있으나 5일 추세 미상승' : `뚜렷한 쏠림 없음(외국인 ${f}·기관 ${o}일)`;
     return { stance: '관망', confidence: 2, rationale: `종목 수급 ${lean}${mkt}` };
   }
