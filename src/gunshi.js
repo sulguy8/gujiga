@@ -118,7 +118,11 @@ async function morningCouncil(opts) {
     signals: j.signals.map((s) => ({ no: s.no, on: s.on, basis: s.basis })),
   };
   if (agendas.length > 0) {
-    llmData.council_agendas = agendas.map((a) => ({ id: a.id, ticker: a.ticker, name: a.name || null, agenda_type: a.agenda_type }));
+    llmData.council_agendas = agendas.map((a) => ({
+      id: a.id, ticker: a.ticker, name: a.name || null, agenda_type: a.agenda_type,
+      // 장송 입력(TSK-029): 수집된 공시만 — 없으면 필드 생략(장송은 '정보 없음'으로 답하게 지시됨)
+      disclosures: a.inputs && Array.isArray(a.inputs.disclosures) ? a.inputs.disclosures : undefined,
+    }));
   }
   let marketLines = null;
   let todayActions = null;
@@ -166,6 +170,8 @@ async function morningCouncil(opts) {
     const voices = res.ok && res.data && Array.isArray(res.data.council_voices) ? res.data.council_voices : null;
     councilResult = await council.runCouncil(agendas, {
       dataDir: opts.dataDir,
+      // DART 수집이 당일분으로 존재하면 장송을 AI 경유로(아니면 '정보 없음' 폴백 유지 — TSK-029)
+      dartEnabled: agendas.some((a) => a.inputs && Array.isArray(a.inputs.disclosures)),
       aiBudgetExhausted: res.reason === 'daily_cap', // 상한 소진은 그 사유로 기록(사후 분석용)
       aiCall: () => JSON.stringify(voices), // null이면 파싱 후 비배열 — 전원 폴백
     });
@@ -252,13 +258,19 @@ async function insight(decision, strategistOpts, opts) {
   opts = opts || {};
   const agendas = Array.isArray(opts.councilAgendas) ? opts.councilAgendas : [];
   const data = agendas.length > 0
-    ? Object.assign({}, decision.data, { council_agendas: agendas.map((a) => ({ id: a.id, ticker: a.ticker, name: a.name || null, agenda_type: a.agenda_type })) })
+    ? Object.assign({}, decision.data, {
+      council_agendas: agendas.map((a) => ({
+        id: a.id, ticker: a.ticker, name: a.name || null, agenda_type: a.agenda_type,
+        disclosures: a.inputs && Array.isArray(a.inputs.disclosures) ? a.inputs.disclosures : undefined, // 장송 입력(TSK-029)
+      })),
+    })
     : decision.data;
   const res = strategist.call('insight', { data, councilRequested: agendas.length > 0 }, strategistOpts);
   if (agendas.length > 0) {
     const voices = res.ok && res.data && Array.isArray(res.data.council_voices) ? res.data.council_voices : null;
     await council.runCouncil(agendas, {
       dataDir: opts.dataDir,
+      dartEnabled: agendas.some((a) => a.inputs && Array.isArray(a.inputs.disclosures)), // 공시 수집 시 장송 AI 경유
       aiBudgetExhausted: res.reason === 'daily_cap',
       aiCall: () => JSON.stringify(voices),
     });

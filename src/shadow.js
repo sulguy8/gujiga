@@ -29,6 +29,7 @@ const paths = require('./paths');
 const scout = require('./scout');
 const scoutCouncil = require('./scout_council');
 const candidates = require('./candidates');
+const dart = require('./dart');
 const preclose = require('./preclose');
 const gunshi = require('./gunshi');
 const market = require('./market');
@@ -417,6 +418,23 @@ async function buildCouncilAgendas(date, opts) {
     });
     entries++;
   }
+  // DART 공시 주입(지령 017 단계 1): 장송(disclosures)·서서(supply — CB·보호예수) 입력.
+  // 수집이 없거나 '당일분이 아니면' 필드 자체를 두지 않는다(장송 '정보 없음'·서서 '확인 필요' 유지
+  // — 구 데이터로 dartEnabled가 켜지는 것 방지, 군사 지적 2026-11-30).
+  const haveDart = state.read('dart_disclosures', opts);
+  if (haveDart && haveDart.date === date && Array.isArray(haveDart.items)) {
+    for (const a of agendas) {
+      a.inputs.disclosures = dart.disclosuresFor(a.ticker, opts).map((i) => ({ kind: i.kind, title: i.title, date: i.date }));
+      // 서서 입력: '최근 14일 공시 있음'(true)만 반영 — false는 "공시 없음"이지 "오버행 없음"이 아니다
+      // (3개월 전 CB는 여전히 오버행일 수 있음 — 미확인을 무혐의로 격상하지 않는다. 다른 출처 true도 덮지 않음).
+      const sf = dart.supplyFlags(a.ticker, opts);
+      if (sf && (sf.cbOverhang || sf.lockupRelease)) {
+        a.inputs.supply = Object.assign({}, a.inputs.supply);
+        if (sf.cbOverhang) a.inputs.supply.cbOverhang = true;
+        if (sf.lockupRelease) a.inputs.supply.lockupRelease = true;
+      }
+    }
+  }
   return agendas;
 }
 
@@ -596,6 +614,16 @@ async function runOnce(opts) {
     if (!sync.applied && sync.reason === 'no_file' && minutes < toMin('08:36')) {
       return { trading: true, date, ran, missed }; // 다음 틱 재시도(이미 수집한 missed 재사용)
     }
+    // DART 공시 수집(TSK-029 / 지령 017 단계 1): 보유·관심·후보 종목, 하루 1회 멱등.
+    // 키 미등록이면 조용히 생략(장송·서서는 '정보 없음' 유지). 실패도 군의를 막지 않는다.
+    try {
+      const dartSyms = new Set();
+      for (const p of (state.read('positions', opts) || [])) if (p.status === 'open') dartSyms.add(p.symbol);
+      for (const w of (state.read('watchlist', opts) || [])) if (w.symbol) dartSyms.add(w.symbol);
+      const cands = state.read('candidates', opts);
+      for (const c of (cands && cands.items) || []) dartSyms.add(c.symbol);
+      if (dartSyms.size > 0) await dart.collectDaily([...dartSyms], opts);
+    } catch (e) { /* 수집 실패 — 기존 수집분 보존, 군의 진행 */ }
     const councilAgendas = await buildCouncilAgendas(date, opts);
     const c = await gunshi.morningCouncil(Object.assign({}, opts, { councilAgendas }));
     const sox = c.collected.judgeInputs.us_summary && c.collected.judgeInputs.us_summary.sox;
