@@ -24,7 +24,7 @@ const paths = require('./paths');
 
 const ADVISORS_RULE = ['곽가', '법정', '가후'];
 const ADVISORS_AI = ['노숙', '순욱', '육손', '장송'];
-const STANCES = ['출병', '관망', '반대', '회군'];
+const STANCES = ['출병', '관망', '반대', '회군', '보유']; // 보유: hold 전용(군주 결정 2026-11-30 — 방향 +1, 초과수익 >0 적중)
 // 동률 시 보수 우선(REQ-032): 회군 > 반대 > 관망 > 출병
 const CONSERVATIVE_ORDER = ['회군', '반대', '관망', '출병'];
 
@@ -222,7 +222,7 @@ function synthesize(verdicts, reliability, agendaType) {
   const valid = verdicts.filter((v) => v.source !== 'fallback' && v.source !== 'synthesis');
   if (valid.length < 4) return { insufficient: true, stance: null, sum: null, disagreement: null };
   const bucket = agendaType === 'hold' ? 'direction' : 'timing';
-  const dirOf = (s) => (s === '출병' ? 1 : (s === '반대' || s === '회군') ? -1 : 0);
+  const dirOf = (s) => ((s === '출병' || s === '보유') ? 1 : (s === '반대' || s === '회군') ? -1 : 0);
   let sum = 0;
   let confWeighted = 0;
   let confDen = 0;
@@ -281,7 +281,7 @@ async function runCouncil(agendas, opts) {
       stance: normalizeStance(voice.stance, a.agenda_type),
       confidence: voice.confidence, rationale: voice.rationale,
       // 입력 품질(지령 017): 명시값 > 폴백 0.5 > 기본 1.0
-      input_quality: voice.input_quality != null ? voice.input_quality : (voice.source === 'fallback' ? 0.5 : 1.0),
+      input_quality: voice.input_quality != null ? voice.input_quality : ((voice.source === 'fallback' || voice.raw_view === '정보 없음') ? 0.5 : 1.0), // 정보 없음도 0.5(군주 결정 2026-11-30)
       source: voice.source, rank_at_time: rankOf(advisor, opts),
       score_result: 'pending', rel_return: null, scored_at: null,
       disagreement: voice.disagreement !== undefined ? voice.disagreement : null,
@@ -335,6 +335,7 @@ async function runCouncil(agendas, opts) {
 // 미보유(entry) 안건의 '회군'은 '반대'로 정규화(REQ-028)
 function normalizeStance(stance, agendaType) {
   if (stance === '회군' && agendaType !== 'hold') return '반대';
+  if (stance === '보유' && agendaType !== 'hold') return '출병'; // 보유는 hold 전용 — entry에선 방향(+1) 보존
   return stance;
 }
 

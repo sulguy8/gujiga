@@ -185,7 +185,7 @@ function render(data, opts2, extras) {
     for (const a of cc.agendas) {
       H.push(`<div class="row"><span>${esc(a.label)}</span><span class="m">${a.decision ? `주군 결정: ${esc(a.decision)}` : a.synthesis ? `제갈량: ${esc(a.synthesis)}` : ''}</span></div>`);
       H.push('<div class="votes">' + a.votes.map((v) => {
-        const cls = v.stance === '출병' ? ' go' : (v.stance === '반대' || v.stance === '회군') ? ' no' : '';
+        const cls = (v.stance === '출병' || v.stance === '보유') ? ' go' : (v.stance === '반대' || v.stance === '회군') ? ' no' : '';
         return `<span class="v${cls}">${esc(v.advisor)} ${esc(v.stance)}</span>`;
       }).join('') + '</div>');
     }
@@ -554,7 +554,7 @@ function gatePort() {
 // opts: { dataDir, port, host, configPath, today }
 // 반환: { port, address, close() }
 // ====================== 책사단 의견판(SCR-009)·공적판(SCR-010) — 읽기 전용(TSK-027) ======================
-const STANCE_BADGE = { '출병': '출병', '관망': '관망', '반대': '반대', '회군': '회군' };
+const STANCE_BADGE = { '출병': '출병', '관망': '관망', '반대': '반대', '회군': '회군', '보유': '보유' };
 
 // 의견판: 안건별 7인 의견 표 + 제갈량 종합 박스(가중합·불일치율) + 가후 고정 영역
 function renderCouncil(opts, agendaFilter, dateFilter) {

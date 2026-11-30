@@ -271,3 +271,23 @@ test('장송: DART 전 — AI 응답과 무관하게 정보 없음 폴백', asyn
     assert.match(j.rationale, /정보 없음|수집 전/, 'DART 전 표기');
   } finally { rm(dir); }
 });
+
+// ===== 군주 결정 2026-11-30: 보유 stance·정보 없음 입력 품질 =====
+test('결정①②: 보유 +1(hold 전용·entry는 출병 정규화)·AI 정보 없음 입력 품질 0.5', async () => {
+  // 보유 방향 +1: 사마의 보유 conf5 × rel0.9 = +4.5 → 출병 쪽
+  const mk = (advisor, stance, confidence, source) => ({ advisor, stance, confidence, source: source || 'rule', rank_at_time: { rank: 'jongsa', weight: 1 } });
+  const r = council.synthesize([
+    mk('사마의', '보유', 5), mk('곽가', '관망', 2), mk('법정', '관망', 2), mk('가후', '관망', 2),
+  ], { '사마의': { timing: { rel: 0.9 }, direction: { rel: 0.9 } } }, 'hold');
+  assert.equal(r.stance, '출병', `보유 +1 반영(실제 ${r.sum})`);
+  // normalizeStance: entry의 보유 → 출병, hold의 보유 → 유지
+  assert.equal(council.normalizeStance('보유', 'entry'), '출병');
+  assert.equal(council.normalizeStance('보유', 'hold'), '보유');
+  // AI '정보 없음'(raw_view) → input_quality 0.5 기록
+  const dir = makeTmpDir();
+  try {
+    await run(dir, [agenda()]); // 장송은 DART 전 '정보 없음' 폴백
+    const jang = readVerdicts(dir).find((x) => x.advisor === '장송');
+    assert.equal(jang.input_quality, 0.5, '정보 없음 → 0.5');
+  } finally { rm(dir); }
+});

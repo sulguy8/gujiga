@@ -27,7 +27,7 @@ const council = require('./council');
 
 const KNOWN_ADVISORS = new Set(['곽가', '노숙', '순욱', '법정', '육손', '장송', '가후', '제갈량']);
 const RULE_ADVISORS = new Set(['곽가', '법정', '가후']);
-const VIEW_MAP = { '출병': '출병', '관망': '관망', '반대': '반대', '회군': '회군' };
+const VIEW_MAP = { '출병': '출병', '관망': '관망', '반대': '반대', '회군': '회군', '보유': '보유' }; // 보유: hold 전용(군주 결정 2026-11-30)
 
 function normConf(v) {
   return Number.isInteger(v) && v >= 1 && v <= 5 ? v : 1;

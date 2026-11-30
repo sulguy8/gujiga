@@ -91,16 +91,18 @@ test('시나리오2: 출병 +3% vs 지수 +5% → miss / 반대 −1% vs 지수 
   } finally { rm(dir); }
 });
 
-// ===== 3. 관망 excluded =====
-test('시나리오3: 관망 → excluded·판정 건수 미포함', async () => {
+// ===== 3. 관망 채점(군주 결정 2026-11-30 — Aside 방식: ≤0 적중, excluded 폐지) =====
+test('시나리오3: 관망 — 초과수익 ≤0이면 적중·집계 포함, 보유 — >0이면 적중', async () => {
   const dir = makeTmpDir();
   try {
-    seedVerdict(dir, { stance: '관망' });
-    await runScore(dir, baseCloses(10000, 10300, 100, 105));
+    seedVerdict(dir, { stance: '관망' }); // rel -2%p → 적중
+    seedVerdict(dir, { id: 'CV-H', agenda_id: 'AG-H', advisor: '사마의', agenda_type: 'hold', stance: '보유' }); // rel -2 → 미적중
+    await runScore(dir, baseCloses(10000, 10300, 100, 105)); // 종목 +3% vs 지수 +5% = -2%p
     const ev = lines(dir).filter((r) => r.type === 'score');
-    assert.equal(ev[0].score_result, 'excluded');
+    assert.equal(ev.find((e) => e.verdict_id === 'CV-20261116-0001').score_result, 'hit', '관망 ≤0 적중');
+    assert.equal(ev.find((e) => e.verdict_id === 'CV-H').score_result, 'miss', '보유 >0 아님 → 미적중');
     const ranks = scorer.recomputeRanks({ dataDir: dir });
-    assert.equal(ranks['곽가'].counted, 0, '판정 건수 미포함');
+    assert.equal(ranks['곽가'].counted, 1, '관망도 판정 집계 포함');
   } finally { rm(dir); }
 });
 
@@ -260,11 +262,11 @@ test('에지: (agenda_id, advisor) 중복 append 거부 / 상대 0% excluded / r
   try {
     seedVerdict(dir);
     assert.throws(() => seedVerdict(dir), /중복|유일/, '중복 append 거부');
-    // 상대 수익률 정확히 0 → excluded
+    // 상대 수익률 정확히 0 — 출병은 >0 아님 → 미적중(군주 결정 2026-11-30: excluded 폐지)
     seedVerdict(dir, { id: 'CV-Z', agenda_id: 'AG-Z' });
     await runScore(dir, baseCloses(10000, 10500, 100, 105)); // 둘 다 +5%
     const ev = lines(dir).filter((r) => r.type === 'score' && r.verdict_id === 'CV-Z');
-    assert.equal(ev[0].score_result, 'excluded', 'rel 0 → excluded');
+    assert.equal(ev[0].score_result, 'miss', 'rel 0 — 출병 미적중(관망·반대면 적중)');
     // ranks.json 삭제 후 재계산 → 동일 복원
     const a = scorer.recomputeRanks({ dataDir: dir });
     fs.rmSync(path.join(dir, 'council', 'ranks.json'), { force: true });
@@ -311,5 +313,18 @@ test('지령017-3b: 실력 신뢰도 — 축소 적중률 (적중+5)/(채점+10)
     // 무채점 책사의 기본 50%는 synthesize 미주입 경로(council.test 시나리오6 r3)가 검증 — 여기선 의견만 있고 채점 0건인 책사
     seedVerdict(dir, { id: 'CV-NB', agenda_id: 'AG-NB', advisor: '노숙' });
     assert.equal(council.computeReliability({ dataDir: dir })['노숙'].timing.rel, 0.5, '채점 0건 → (0+5)/(0+10)=50%');
+  } finally { rm(dir); }
+});
+
+// ===== 군주 결정 2026-11-30: 시장 전체 안건 — KODEX 자체 방향 채점 =====
+test('결정③: ticker 없음(시장 전체) — KODEX 200 자체 수익률 방향으로 채점', async () => {
+  const dir = makeTmpDir();
+  try {
+    seedVerdict(dir, { id: 'CV-MKT', agenda_id: 'AG-MKT', ticker: null, stance: '관망' });
+    const closes = closesFn({ '069500|2026-11-16': KRX(100), '069500|2026-11-23': KRX(105) }); // 지수 +5%
+    await runScore(dir, closes);
+    const ev = lines(dir).filter((r) => r.type === 'score' && r.verdict_id === 'CV-MKT');
+    assert.equal(ev[0].score_result, 'miss', '관망인데 지수 +5% — 미적중(≤0 아님)');
+    assert.equal(ev[0].rel_return, 5, '지수 자체 수익률 기록');
   } finally { rm(dir); }
 });
