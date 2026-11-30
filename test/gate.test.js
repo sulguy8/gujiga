@@ -142,7 +142,7 @@ function draft(over) {
   return Object.assign({
     account_type: 'paper', nation: 'chok', symbol: '005930', side: 'buy',
     entry_low: 61000, entry_high: 62000, stop_price: 59000, target_price: 66000,
-    deadline: '2026-12-05', troops: 15,
+    deadline: '2026-12-05', troops: 18, // 정합: qty 3 × 61,500 = 184,500원 = 18명
     qty: 3, price: 61500, user_confirmed: true, created_by: 'human', reason: '테스트 출병',
     hypothesis_ids: ['HYP-FIX-V'],
   }, over || {});
@@ -211,14 +211,14 @@ test('시나리오6: 한도 초과 차단·경계(정확 한도)는 통과·매�
   const s = await boot();
   try {
     // 모의 500,001원 차단
-    const over = await gate.submit(draft({ qty: 1, price: 500001 }), s.opts);
+    const over = await gate.submit(draft({ qty: 1, price: 500001, troops: 50 }), s.opts);
     assert.equal(over.reason, 'per_order_limit');
     assert.ok(lastBlocked(s.dir).amount === 500001, '수치 기록');
     // 실전 200,001원 차단
-    const realOver = await gate.submit(draft({ account_type: 'real', qty: 1, price: 200001 }), s.opts);
+    const realOver = await gate.submit(draft({ account_type: 'real', qty: 1, price: 200001, troops: 20 }), s.opts);
     assert.equal(realOver.reason, 'per_order_limit');
     // 실전 정확 200,000원 — 게이트 7단계는 전부 통과(이후 어댑터 실전 비활성에서 멈춤 = 검사 통과 증명)
-    const edge = await gate.submit(draft({ account_type: 'real', qty: 1, price: 200000 }), s.opts);
+    const edge = await gate.submit(draft({ account_type: 'real', qty: 1, price: 200000, troops: 20 }), s.opts);
     assert.notEqual(edge.blocked, true, '경계 200,000원은 게이트 통과');
     assert.match(edge.error || '', /비활성|TSK-012/, '실전 전송은 어댑터 비활성(전송 0 유지)');
     assert.equal(s.realSrv.received.filter((r) => r.path.endsWith('order-cash')).length, 0, '실전 주문 전송 0');
@@ -580,4 +580,41 @@ test('지령018: ETF 상관 검사 — 특별 취급 없음(보유와 피어슨 
     const r2 = await gate.submit(mk(10), Object.assign({}, s2.opts, policy));
     assert.equal(r2.ok, true, '무상관 — 통과');
   } finally { await down(s2); }
+});
+
+// ===== TSK(군주 승인 2026-11-30): troops↔실금액 정합 — 자기신고 구멍 봉쇄 =====
+test('정합: troops ≠ floor(qty×price/1만) → troops_mismatch 차단(매수만), 일치하면 통과', async () => {
+  const s = await boot();
+  try {
+    // 기본 draft: qty 3 × 61,500 = 184,500원 = 18명. troops 15 선언(실금액 > 선언) → 상한 우회 차단
+    const r = await gate.submit(draft({ troops: 15 }), s.opts);
+    assert.equal(r.blocked, true);
+    assert.equal(r.reason, 'troops_mismatch');
+    assert.equal(r.detail.declared, 15);
+    assert.equal(r.detail.actual, 18, '실금액 기준 18명');
+    // 실금액 ≤ 선언은 허용 — 선언은 예산 상한(실행 확정이 qty를 floor로 산출해 늘 이하)
+    const r2 = await gate.submit(draft({ troops: 18 }), s.opts);
+    assert.equal(r2.ok, true, '정합(실금액 = 선언) — 통과');
+    const s2b = await gate.submit(draft({ troops: 20 }), s.opts);
+    assert.equal(s2b.ok, true, '실금액 18 < 선언 20 — 예산 내 허용');
+    // grade_cap 우회 봉쇄: 실전 가설 근거 troops 10 선언 + 실금액 15명 → 정합에서 먼저 차단
+    state.write('hypothesis_book', { items: [{ id: 'HYP-C2', code: 'C2', category: 'C', statement: 's', status: 'hypothesis', citable: true, evidence_count: 1, trade_count: 0, reference_only: true, created_at: 'x' }] }, { dataDir: s.dir });
+    state.write('watchlist', [{ symbol: '069500', status: 'ready' }], { dataDir: s.dir });
+    const r3 = await gate.submit({
+      account_type: 'real', created_by: 'aside_chat', user_confirmed: true, reason: 'c2',
+      hypothesis_ids: ['HYP-C2'], symbol: '069500', side: 'buy', entry_low: 79500, entry_high: 81000,
+      stop_price: 77500, target_price: 87000, deadline: '2027-01-29', troops: 10, qty: 2, price: 79500, nation: null,
+    }, Object.assign({}, s.opts, { realOrderPolicy: { aside_chat: true, ui: false, ai: false, system: false } }));
+    assert.equal(r3.reason, 'troops_mismatch', '10명 선언·실금액 15명 — 가설 상한 우회 봉쇄');
+    assert.equal(r3.detail.actual, 15);
+    // 경계(군사 지적): 고가주 — 1주 가격 > 선언 예산이면 qty=1이어도 차단(예산 규율 fail-closed)
+    const r4 = await gate.submit(draft({ qty: 1, price: 150000, troops: 10 }), s.opts);
+    assert.equal(r4.reason, 'troops_mismatch', '1주 15만원 > 선언 10명(10만원) — 차단');
+    assert.equal(r4.detail.actual, 15);
+    // fail-closed: qty가 양의 정수가 아니면 차단(암묵 변환 통과 금지)
+    const r5 = await gate.submit(draft({ qty: '5', troops: 50 }), s.opts);
+    assert.equal(r5.reason, 'draft_invalid_bad_qty', '문자열 qty 차단');
+    const r6 = await gate.submit(draft({ qty: 0, troops: 5 }), s.opts);
+    assert.equal(r6.reason, 'draft_invalid_bad_qty', '0 수량 차단');
+  } finally { await down(s); }
 });

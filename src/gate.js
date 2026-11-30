@@ -118,6 +118,25 @@ async function runChecks(draft, env, api, opts) {
   // ② 출사표 5항목(REQ-001) + 근거 가설(REQ-023 — 매수만, TSK-020)
   const invalid = orderDraft.validate(draft);
   if (invalid) return { reason: `draft_invalid_${invalid}`, detail: { missing: invalid } };
+  // ②-정합(TSK-031, 군주 승인 2026-11-30): 병력 선언은 예산 '상한' — 실금액(1만원=1명, 버림)이
+  // 선언을 넘으면 차단. troops만 낮게 선언하고 qty×price를 키워 가설 등급 상한(10명)을 우회하던 구멍 봉쇄.
+  // 실금액 ≤ 선언은 허용 — 실행 확정(gatekeeper)이 qty = max(1, floor(troops×1만/가격))로 산출해
+  // 보통 예산 이하가 된다. 예외: max(1) 가지 — 1주 가격이 선언 예산을 넘는 고가주는 qty=1이어도
+  // 실금액 > 선언이라 여기서 차단된다(예산 규율상 의도 — 선언 병력을 1주 값 이상으로 올려 재제출).
+  // 관문은 출사표를 고치지 않는다(보정 아닌 차단). 매수만(매도는 qty 기준 — 회군 보장).
+  if (isBuy) {
+    // qty는 양의 정수만(fail-closed — 문자열 등 비정상 값이 정합 검사를 건너뛰고 금액 계산에서
+    // 암묵 변환으로 통과하는 구멍 방지. 관문은 호출자를 믿지 않는다 — 군사 지적 2026-11-30)
+    if (!Number.isInteger(draft.qty) || draft.qty < 1) {
+      return { reason: 'draft_invalid_bad_qty', detail: { qty: draft.qty, note: '매수 수량은 1 이상 정수' } };
+    }
+    if (Number.isFinite(draft.price)) {
+      const actual = Math.floor((draft.qty * draft.price) / 10000);
+      if (actual > draft.troops) {
+        return { reason: 'troops_mismatch', detail: { declared: draft.troops, actual, note: '실금액이 선언 병력 초과 — 병력 = floor(수량×지정가/1만원) 이하로 수량·가격 조정' } };
+      }
+    }
+  }
   if (isBuy) {
     let ids = draft.hypothesis_ids;
     if (!Array.isArray(ids) || ids.length < 1 || ids.length > 3) {
