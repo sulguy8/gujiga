@@ -124,36 +124,53 @@ test('시나리오5: 상한 소진 — callCount 0·4인 폴백', async () => {
   } finally { rm(dir); }
 });
 
-// ===== 6. 가중 다수결·동률 보수 =====
-test('시나리오6: 군사중랑장 출병 1 vs 종사 관망 2 → 출병 / 동률 → 보수', () => {
-  const mk = (advisor, stance, weight, source) => ({ advisor, stance, confidence: 3, source: source || 'rule', rank_at_time: { rank: 'r', weight } });
+// ===== 6. 신뢰도 합산식(지령 017 — 가중 다수결 대체) =====
+test('시나리오6: Σ 방향×확신×신뢰도×입력품질 — +3 출병 / -3 반대 / 사이 관망·기본 50%', () => {
+  const mk = (advisor, stance, confidence, source, iq) => ({ advisor, stance, confidence, source: source || 'rule', input_quality: iq, rank_at_time: { rank: 'jongsa', weight: 1 } });
+  const rel = (t) => ({ timing: { rel: t }, direction: { rel: t } });
+  // 곽가 출병 conf5 × rel0.9 × iq1 = +4.5, 나머지 관망 0 → 출병
   const r1 = council.synthesize([
-    mk('곽가', '출병', 3), mk('법정', '관망', 1), mk('가후', '관망', 1), mk('노숙', '반대', 1, 'ai'),
-  ]);
-  assert.equal(r1.stance, '출병', '군사중랑장 3 > 종사 관망 2');
-  // 동률: 출병 2 vs 관망 2 → 보수(관망)
+    mk('곽가', '출병', 5), mk('법정', '관망', 2), mk('가후', '관망', 2), mk('노숙', '관망', 2, 'ai'),
+  ], { '곽가': rel(0.9) }, 'entry');
+  assert.equal(r1.stance, '출병', `+4.5 ≥ +3 (실제 ${r1.sum})`);
+  // 가후 반대 conf5 × rel0.8 = -4 → 반대
   const r2 = council.synthesize([
-    mk('곽가', '출병', 1), mk('노숙', '출병', 1, 'ai'), mk('법정', '관망', 1), mk('가후', '관망', 1),
-  ]);
-  assert.equal(r2.stance, '관망', '동률 보수 우선');
+    mk('가후', '반대', 5), mk('곽가', '관망', 2), mk('법정', '관망', 2), mk('노숙', '관망', 2, 'ai'),
+  ], { '가후': rel(0.8) }, 'entry');
+  assert.equal(r2.stance, '반대', `-4 ≤ -3 (실제 ${r2.sum})`);
+  // 신뢰도 미주입 → 기본 50%: 출병 conf5 × 0.5 = +2.5 < 3 → 관망
+  const r3 = council.synthesize([
+    mk('곽가', '출병', 5), mk('법정', '관망', 2), mk('가후', '관망', 2), mk('노숙', '관망', 2, 'ai'),
+  ], undefined, 'entry');
+  assert.equal(r3.stance, '관망', `+2.5 < +3 (실제 ${r3.sum})`);
+  // 입력 품질 반영: conf5 × rel0.9 × iq0.5 = +2.25 → 관망
+  const r4 = council.synthesize([
+    mk('곽가', '출병', 5, 'rule', 0.5), mk('법정', '관망', 2), mk('가후', '관망', 2), mk('노숙', '관망', 2, 'ai'),
+  ], { '곽가': rel(0.9) }, 'entry');
+  assert.equal(r4.stance, '관망', `입력 0.5 → +2.25 (실제 ${r4.sum})`);
+  // hold 안건은 방향 신뢰도 사용
+  const r5 = council.synthesize([
+    mk('곽가', '출병', 5), mk('법정', '관망', 2), mk('가후', '관망', 2), mk('노숙', '관망', 2, 'ai'),
+  ], { '곽가': { timing: { rel: 0.5 }, direction: { rel: 0.9 } } }, 'hold');
+  assert.equal(r5.stance, '출병', 'hold → direction 신뢰도(0.9) 사용');
 });
 
 // ===== 7. 폴백 가중 0 =====
-test('시나리오7: 폴백은 가중·머릿수 모두 0 — 결론을 흔들지 못함', () => {
-  const mk = (advisor, stance, weight, source) => ({ advisor, stance, confidence: 3, source: source || 'rule', rank_at_time: { rank: 'r', weight } });
+test('시나리오7: 폴백은 합산·머릿수 모두 0 — 결론을 흔들지 못함', () => {
+  const mk = (advisor, stance, confidence, source) => ({ advisor, stance, confidence, source: source || 'rule', rank_at_time: { rank: 'jongsa', weight: 1 } });
   // 유효 3건뿐이면 종합 생략(REQ-032 — 폴백은 유효 수에도 안 들어감)
   const r0 = council.synthesize([
-    mk('곽가', '관망', 1), mk('법정', '관망', 1), mk('가후', '반대', 1),
-    mk('노숙', '출병', 1, 'fallback'), mk('순욱', '출병', 1, 'fallback'), mk('육손', '출병', 1, 'fallback'), mk('장송', '출병', 1, 'fallback'),
-  ]);
+    mk('곽가', '관망', 3), mk('법정', '관망', 3), mk('가후', '반대', 3),
+    mk('노숙', '출병', 5, 'fallback'), mk('순욱', '출병', 5, 'fallback'), mk('육손', '출병', 5, 'fallback'), mk('장송', '출병', 5, 'fallback'),
+  ], undefined, 'entry');
   assert.ok(r0.insufficient, '유효 3건 — 의견 불충분');
-  // 유효 4건 + 폴백 3건(전부 출병) — 폴백은 tally 0 기여, 유효 쪽 결론 유지
+  // 유효 4건 + 폴백 3건(전부 출병 conf5) — 폴백 합산 0 기여
   const r1 = council.synthesize([
-    mk('곽가', '관망', 1), mk('법정', '관망', 1), mk('가후', '반대', 1), mk('노숙', '관망', 1, 'ai'),
-    mk('순욱', '출병', 1, 'fallback'), mk('육손', '출병', 1, 'fallback'), mk('장송', '출병', 1, 'fallback'),
-  ]);
-  assert.equal(r1.stance, '관망', '폴백 출병 3이 유효 관망 3을 못 이김');
-  assert.equal(r1.tally['출병'], 0, '폴백 가중 0');
+    mk('곽가', '관망', 3), mk('법정', '관망', 3), mk('가후', '반대', 2), mk('노숙', '관망', 3, 'ai'),
+    mk('순욱', '출병', 5, 'fallback'), mk('육손', '출병', 5, 'fallback'), mk('장송', '출병', 5, 'fallback'),
+  ], undefined, 'entry');
+  assert.equal(r1.stance, '관망', '폴백 출병 3이 결론을 못 바꿈');
+  assert.ok(!('출병' in r1.counts), '폴백 머릿수 0');
 });
 
 // ===== 8. 가후 항상 포함 =====

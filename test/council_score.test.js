@@ -272,3 +272,42 @@ test('에지: (agenda_id, advisor) 중복 append 거부 / 상대 0% excluded / r
     assert.deepEqual(a, b, '장부에서 복원');
   } finally { rm(dir); }
 });
+
+// ===== 지령 017 단계 3: 채점 분리(타이밍 5d·방향 20d)·신뢰도 =====
+test('지령017-3a: 5d·20d 이중 채점 — horizon 이벤트 각 1건·멱등·관직은 타이밍만', async () => {
+  const dir = makeTmpDir();
+  try {
+    seedVerdict(dir); // 2026-11-16 출병
+    const KRX = (c) => ({ close: c, source: 'krx_official' });
+    const closes = (symbol, date) => ({
+      '232140|2026-11-16': KRX(10000), '232140|2026-11-23': KRX(11000), '232140|2026-12-14': KRX(9000),
+      '069500|2026-11-16': KRX(100), '069500|2026-11-23': KRX(101), '069500|2026-12-14': KRX(101),
+    })[`${symbol}|${date}`] || null;
+    const calP = calPath(dir);
+    await scorer.scoreVerdicts('2026-12-15', { dataDir: dir, closes, calendarPath: calP });
+    const ev = lines(dir).filter((r) => r.type === 'score');
+    const t = ev.find((e) => (e.horizon || 5) === 5);
+    const d20 = ev.find((e) => e.horizon === 20);
+    assert.ok(t && d20, '타이밍·방향 이벤트 각 1건');
+    assert.equal(t.score_result, 'hit', '5d: +10% vs +1% 적중');
+    assert.equal(d20.score_result, 'miss', '20d: -10% vs +1% 실패');
+    await scorer.scoreVerdicts('2026-12-15', { dataDir: dir, closes, calendarPath: calP });
+    assert.equal(lines(dir).filter((r) => r.type === 'score').length, 2, '멱등');
+    // 관직(타이밍만): hit 1 → counted 1
+    const ranks = scorer.recomputeRanks({ dataDir: dir });
+    assert.equal(ranks['곽가'].counted, 1, '방향(miss)은 관직 집계 밖');
+    assert.equal(ranks['곽가'].hits, 1);
+  } finally { rm(dir); }
+});
+
+test('지령017-3b: 실력 신뢰도 — 축소 적중률 (적중+5)/(채점+10)·타이밍/방향 분리·무채점 50%', async () => {
+  const dir = makeTmpDir();
+  try {
+    seedScored(dir, '곽가', 'hhhhhm'); // 타이밍 6건 5적중(horizon 미기재=5)
+    council.appendLines([{ type: 'score', verdict_id: 'CV-R-곽가-0', horizon: 20, score_result: 'miss', rel_return: -1, scored_at: '2026-10-20' }], { dataDir: dir });
+    const rel = council.computeReliability({ dataDir: dir });
+    assert.equal(rel['곽가'].timing.rel, Math.round(((5 + 5) / (6 + 10)) * 1000) / 1000, '타이밍 (5+5)/(6+10)');
+    assert.equal(rel['곽가'].direction.rel, Math.round(((0 + 5) / (1 + 10)) * 1000) / 1000, '방향 (0+5)/(1+10)');
+    assert.equal((rel['없는책사'] || { timing: { rel: 0.5 } }).timing.rel, 0.5, '무채점 기본 50%');
+  } finally { rm(dir); }
+});
