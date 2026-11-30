@@ -1,10 +1,10 @@
 # 모의 실전 연습 실행 명세 (아침 08:15, 마감 전 15:05 루틴이 함께 수행)
 
 한투 '모의'계좌에서만 주문한다. 실전(make('real')) 주문 함수는 절대 호출하지 않는다(실전 키는 시세 조회에만 사용).
-클라이언트: const kis = eval(await fs.readFile('C:\\Users\\조용수\\.aside\\u\\1\\trading\\kis_client.js','utf8')); const mock = await kis.make('mock'); const real = await kis.make('real');
+클라이언트: const kis = eval(await fs.readFile('<ASIDE_ROOT>\\trading\\kis_client.js','utf8')); const mock = await kis.make('mock'); const real = await kis.make('real');
 - 시세: real.price(code). 주문: mock.order/modify/cancel. 체결/미체결: mock.fills('YYYYMMDD'). 잔고: mock.balance().
 - REPL fetch 전 openTab('https://m.stock.naver.com') 하나, 끝나면 closeTab. 사용법 상세: trading\kis_notes.md.
-- 장부: C:\Users\조용수\.aside\u\1\trading\mock_portfolio.md (이 파일만 수정). 지정가만. 가격은 kis.roundTick(가격, ETF여부, 'up'|'down').
+- 장부: <ASIDE_ROOT>\trading\mock_portfolio.md (이 파일만 수정). 지정가만. 가격은 kis.roundTick(가격, ETF여부, 'up'|'down').
 
 ## 주문 인자 규칙 (2026-11-25 허도 관문 대비, 구·신 클라이언트 공통)
 - 모든 주문: mock.order(side, code, qty, price, { reason, nation, stop_price, target_price, deadline }). 빠뜨리면 새 관문에서 '출사표 불성립'으로 차단된다.
@@ -34,7 +34,7 @@
 5. 15:15까지 체결 확인(최대 2회, 5초 간격). 미체결은 취소하고 '미체결 주문'에서 제거, 사유 기록.
 
 ## 대시보드 갱신 (마감 전 15:05 절차의 마지막)
-- const mdb = eval(await fs.readFile('C:\\Users\\조용수\\.aside\\u\\1\\skills\\user\\mock-trading-status\\scripts\\dashboard.js','utf8')); await mdb.build();
+- const mdb = eval(await fs.readFile('<ASIDE_ROOT>\\skills\\user\\mock-trading-status\\scripts\\dashboard.js','utf8')); await mdb.build();
 - trading\dashboard\mock_dashboard.html 과 일별 스냅샷(trading\data\mock_equity.json)이 갱신된다. 실패해도 주문 절차에는 영향 없음(보고에 한 줄).
 
 ## 보고 (각 루틴 보고 끝에 '[모의 연습]' 2~4줄)

@@ -13,7 +13,7 @@
 - 직전 정찰 스냅샷: trading\data\scout_last.json ({time, prices:{code:price}, kospi, kosdaq})
 
 ## 2. 조회 (REPL, 탭 하나 열고 끝나면 닫기)
-- const kis = eval(await fs.readFile('C:\\Users\\조용수\\.aside\\u\\1\\trading\\kis_client.js','utf8')); const real = await kis.make('real'); const mock = await kis.make('mock');
+- const kis = eval(await fs.readFile('<ASIDE_ROOT>\\trading\\kis_client.js','utf8')); const real = await kis.make('real'); const mock = await kis.make('mock');
 - 현재가·시가·고가·저가·거래량: real.price(code) -> {price, chg, open, high, low, vol, volVsPrev(전일 대비 거래량 비율 %)} (대상 종목 전부, '오늘 작전'의 목표·예비 성 포함)
 - 지수: https://m.stock.naver.com/api/index/KOSPI/basic, /KOSDAQ/basic (fluctuationsRatio)
 - 모의 체결: mock.fills(오늘) 에서 오늘 체결 수량이 0보다 큰 매수·매도
