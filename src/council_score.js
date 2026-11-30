@@ -18,8 +18,11 @@ const calendar = require('./market_calendar');
 const council = require('./council');
 
 const KODEX = '069500';
-const SCORE_DAYS = 5; // 5거래일 뒤 채점(REQ-030)
-const GIVEUP_DAYS = 10; // 결측 지속 시 포기(excluded)
+// 채점 분리(지령 017 단계 3): 타이밍 5거래일(관직용 공식) · 방향 20거래일(참고).
+// 기존 score 이벤트(horizon 미기재)는 5로 간주(하위 호환). 멱등 키 = (verdict_id, horizon).
+const HORIZONS = [5, 20];
+const SCORE_DAYS = 5; // 타이밍(관직 기준)
+const GIVEUP_EXTRA_DAYS = 5; // 채점일 + 5거래일 넘게 결측이면 포기(excluded) — 기존 5d 동작(10일)과 동일
 const DISAGREE_WINDOW = 10; // 최근 10안건(2026-11-26 군주 확정)
 const DISAGREE_WARN_PCT = 20; // 평균 20% 미만이면 한목소리 경고
 
@@ -52,41 +55,43 @@ async function officialClose(closes, symbol, date) {
 // 채점 배치(멱등 — verdict_id당 score 이벤트 1건). opts: {dataDir, closes(symbol,date)→{close,source}|null, calendarPath}
 async function scoreVerdicts(today, opts) {
   const rows = council.readVerdicts(opts);
-  const scored = new Set(rows.filter((r) => r.type === 'score').map((r) => r.verdict_id));
+  const scored = new Set(rows.filter((r) => r.type === 'score').map((r) => `${r.verdict_id}|${r.horizon || 5}`));
   const out = [];
   for (const r of rows) {
-    if (r.type || scored.has(r.id)) continue; // 의견 행만, 미채점만
-    const target = addTradingDays(r.date, SCORE_DAYS, opts);
-    // 채점일 '다음 날'부터 채점(target < today) — 15:45 시점 당일 봉의 종가 확정 여부가
-    // 불확실해(군사 지적 2026-11-26) 보수적으로 하루 늦춘다. 판정 기준은 그대로 5거래일 종가.
-    if (target >= today) continue;
-    if (r.stance === '관망') {
-      out.push({ type: 'score', verdict_id: r.id, score_result: 'excluded', rel_return: null, scored_at: today, reason: '관망 — 방향 판정 제외' });
-      continue;
-    }
-    if (!r.ticker) {
-      // 복합 안건(종목 없음 — 이관 2차 회의 등)은 종가 조회 자체가 무의미 — 즉시 제외(무효 조회 반복 방지, 군사 지적)
-      out.push({ type: 'score', verdict_id: r.id, score_result: 'excluded', rel_return: null, scored_at: today, reason: '복합 안건 — 종목 없음, 채점 불가' });
-      continue;
-    }
-    const base = await officialClose(opts.closes, r.ticker, r.date);
-    const after = await officialClose(opts.closes, r.ticker, target);
-    const ibase = await officialClose(opts.closes, KODEX, r.date);
-    const iafter = await officialClose(opts.closes, KODEX, target);
-    if (base == null || after == null || ibase == null || iafter == null) {
-      // 결측(비공식 출처 포함) — 10거래일 넘게 이어지면 포기, 아니면 pending 유지
-      const giveup = addTradingDays(r.date, GIVEUP_DAYS, opts);
-      if (today > giveup) {
-        out.push({ type: 'score', verdict_id: r.id, score_result: 'excluded', rel_return: null, scored_at: today, reason: '종가 결측(krx_official 기준·조회 실패 포함) 10거래일 초과' });
+    if (r.type) continue; // 의견 행만
+    for (const h of HORIZONS) {
+      if (scored.has(`${r.id}|${h}`)) continue; // (verdict, horizon) 멱등
+      const target = addTradingDays(r.date, h, opts);
+      // 채점일 '다음 날'부터(target < today) — 당일 봉 종가 확정 불확실(군사 지적 2026-11-26)
+      if (target >= today) continue;
+      if (r.stance === '관망') {
+        out.push({ type: 'score', verdict_id: r.id, horizon: h, score_result: 'excluded', rel_return: null, scored_at: today, reason: '관망 — 방향 판정 제외' });
+        continue;
       }
-      continue;
+      if (!r.ticker) {
+        // 복합 안건(종목 없음)은 종가 조회 무의미 — 즉시 제외(무효 조회 반복 방지, 군사 지적)
+        out.push({ type: 'score', verdict_id: r.id, horizon: h, score_result: 'excluded', rel_return: null, scored_at: today, reason: '복합 안건 — 종목 없음, 채점 불가' });
+        continue;
+      }
+      const base = await officialClose(opts.closes, r.ticker, r.date);
+      const after = await officialClose(opts.closes, r.ticker, target);
+      const ibase = await officialClose(opts.closes, KODEX, r.date);
+      const iafter = await officialClose(opts.closes, KODEX, target);
+      if (base == null || after == null || ibase == null || iafter == null) {
+        // 결측(비공식 출처 포함) — 채점일 + 5거래일 넘게 이어지면 포기, 아니면 pending 유지
+        const giveup = addTradingDays(r.date, h + GIVEUP_EXTRA_DAYS, opts);
+        if (today > giveup) {
+          out.push({ type: 'score', verdict_id: r.id, horizon: h, score_result: 'excluded', rel_return: null, scored_at: today, reason: `종가 결측(krx_official 기준·조회 실패 포함) ${h + GIVEUP_EXTRA_DAYS}거래일 초과` });
+        }
+        continue;
+      }
+      const rel = Math.round(((after / base) - (iafter / ibase)) * 1000) / 10; // 상대 수익률(%p)
+      let result;
+      if (rel === 0) result = 'excluded';
+      else if (r.stance === '출병') result = rel > 0 ? 'hit' : 'miss';
+      else result = rel < 0 ? 'hit' : 'miss'; // 반대·회군
+      out.push({ type: 'score', verdict_id: r.id, horizon: h, score_result: result, rel_return: rel, scored_at: today });
     }
-    const rel = Math.round(((after / base) - (iafter / ibase)) * 1000) / 10; // 상대 수익률(%p)
-    let result;
-    if (rel === 0) result = 'excluded';
-    else if (r.stance === '출병') result = rel > 0 ? 'hit' : 'miss';
-    else result = rel < 0 ? 'hit' : 'miss'; // 반대·회군
-    out.push({ type: 'score', verdict_id: r.id, score_result: result, rel_return: rel, scored_at: today });
   }
   council.appendLines(out, opts);
   return { scored: out.length };
@@ -107,7 +112,8 @@ function computeRanks(opts) {
   const rows = council.readVerdicts(opts);
   const byId = new Map(rows.filter((r) => !r.type).map((r) => [r.id, r]));
   const perAdvisor = {};
-  const events = rows.filter((r) => r.type === 'score' && ['hit', 'miss'].includes(r.score_result));
+  // 관직은 타이밍(5거래일) 채점만 집계(지령 017 — 방향 20d는 참고 점수)
+  const events = rows.filter((r) => r.type === 'score' && ['hit', 'miss'].includes(r.score_result) && (r.horizon || 5) === 5);
   events.sort((a, b) => String(a.scored_at).localeCompare(String(b.scored_at)) || String(a.verdict_id).localeCompare(String(b.verdict_id)));
   for (const e of events) {
     const v = byId.get(e.verdict_id);

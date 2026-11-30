@@ -112,15 +112,16 @@ function adviseBeopjeong(agenda) {
   const closes = bars.map((b) => b.close);
   const trend5 = closes[closes.length - 1] - closes[closes.length - 6];
   const hold = agenda.agenda_type === 'hold';
+  // 종목별 수급 TR 확정 전 '제한 판정' — 입력 품질 0.75(일부 미확인, 지령 017)
   if (streak >= 2 && trend5 > 0) {
-    return { stance: '출병', confidence: 2, rationale: `제한 판정(시장 전체 수급): 외국인 ${streak}일 연속 순매수 + 5일 추세 상승` };
+    return { stance: '출병', confidence: 2, rationale: `제한 판정(시장 전체 수급): 외국인 ${streak}일 연속 순매수 + 5일 추세 상승`, input_quality: 0.75 };
   }
   if (streak <= -2 && trend5 < 0) {
     return hold
-      ? { stance: '회군', confidence: 2, rationale: `제한 판정: 외국인 ${-streak}일 연속 순매도 + 5일 추세 하락` }
-      : { stance: '반대', confidence: 2, rationale: `제한 판정: 외국인 ${-streak}일 연속 순매도 + 5일 추세 하락` };
+      ? { stance: '회군', confidence: 2, rationale: `제한 판정: 외국인 ${-streak}일 연속 순매도 + 5일 추세 하락`, input_quality: 0.75 }
+      : { stance: '반대', confidence: 2, rationale: `제한 판정: 외국인 ${-streak}일 연속 순매도 + 5일 추세 하락`, input_quality: 0.75 };
   }
-  return { stance: '관망', confidence: 2, rationale: '제한 판정(시장 전체 수급): 뚜렷한 쏠림 없음' };
+  return { stance: '관망', confidence: 2, rationale: '제한 판정(시장 전체 수급): 뚜렷한 쏠림 없음', input_quality: 0.75 };
 }
 
 // 가후 — 리스크·반대 전담: "왜 하면 안 되나" 체크리스트
@@ -182,33 +183,67 @@ async function aiVoices(agendas, opts) {
   return out;
 }
 
-// ---------- 제갈량 종합(REQ-032 — 결정적·AI 0회) ----------
-// verdicts: [{advisor, stance, confidence, source, rank_at_time:{weight}}]
-// 반환: {stance, confidence, tally, disagreement, insufficient}
-function synthesize(verdicts) {
-  const valid = verdicts.filter((v) => v.source !== 'fallback' && v.source !== 'synthesis');
-  if (valid.length < 4) return { insufficient: true, stance: null, tally: null, disagreement: null };
-  const tally = {};
-  for (const s of STANCES) tally[s] = 0;
-  let confWeighted = 0;
-  let weightSum = 0;
-  for (const v of valid) {
-    const w = v.rank_at_time ? v.rank_at_time.weight : 1;
-    tally[v.stance] += w;
-    confWeighted += v.confidence * w;
-    weightSum += w;
+// ---------- 실력 신뢰도(지령 017 단계 3 — 축소 적중률) ----------
+// 장부의 score 이벤트에서 책사별 (적중+5)/(채점+10)을 타이밍(5d)·방향(20d) 따로 계산.
+// 채점 0건이면 0.5(전원 50% 시작). excluded 미집계.
+function computeReliability(opts) {
+  const rows = readVerdicts(opts);
+  const byId = new Map(rows.filter((r) => !r.type).map((r) => [r.id, r]));
+  const acc = {}; // advisor → {timing:{scored,hits}, direction:{scored,hits}}
+  for (const e of rows.filter((r) => r.type === 'score' && ['hit', 'miss'].includes(r.score_result))) {
+    const v = byId.get(e.verdict_id);
+    if (!v) continue;
+    const bucket = (e.horizon || 5) === 5 ? 'timing' : 'direction';
+    const a = (acc[v.advisor] = acc[v.advisor] || { timing: { scored: 0, hits: 0 }, direction: { scored: 0, hits: 0 } });
+    a[bucket].scored++;
+    if (e.score_result === 'hit') a[bucket].hits++;
   }
-  const max = Math.max(...STANCES.map((s) => tally[s]));
-  // 동률이면 보수 쪽(회군 > 반대 > 관망 > 출병)
-  const stance = CONSERVATIVE_ORDER.find((s) => tally[s] === max);
-  // 불일치율 = 유효 의견 중 최다 입장이 아닌 비율(머릿수 기준, 폴백 제외 — REQ-031)
+  const out = {};
+  for (const adv of new Set(rows.filter((r) => !r.type).map((r) => r.advisor))) {
+    const a = acc[adv] || { timing: { scored: 0, hits: 0 }, direction: { scored: 0, hits: 0 } };
+    out[adv] = {};
+    for (const k of ['timing', 'direction']) {
+      out[adv][k] = {
+        scored: a[k].scored, hits: a[k].hits,
+        rel: Math.round(((a[k].hits + 5) / (a[k].scored + 10)) * 1000) / 1000,
+        provisional: a[k].scored < 10, // 10건 미만 '참고 수준'
+      };
+    }
+  }
+  return out;
+}
+
+// ---------- 제갈량 종합(REQ-032 개정 — 지령 017 단계 3: 신뢰도 합산식·결정적·AI 0회) ----------
+// 각 책사 점수 = 방향(출병 +1 / 관망 0 / 반대·회군 -1) × 확신(1~5) × 실력 신뢰도 × 입력 품질.
+// 합계 +3 이상 → 출병 쪽, -3 이하 → 반대 쪽, 그 사이 → 관망. 폴백 제외·유효 4건 미만 생략 유지.
+// reliability: computeReliability 결과(없으면 전원 0.5). agendaType: entry=타이밍 / hold=방향 신뢰도.
+const SYNTH_THRESHOLD = 3;
+function synthesize(verdicts, reliability, agendaType) {
+  const valid = verdicts.filter((v) => v.source !== 'fallback' && v.source !== 'synthesis');
+  if (valid.length < 4) return { insufficient: true, stance: null, sum: null, disagreement: null };
+  const bucket = agendaType === 'hold' ? 'direction' : 'timing';
+  const dirOf = (s) => (s === '출병' ? 1 : (s === '반대' || s === '회군') ? -1 : 0);
+  let sum = 0;
+  let confWeighted = 0;
+  let confDen = 0;
   const counts = {};
-  for (const v of valid) counts[v.stance] = (counts[v.stance] || 0) + 1;
+  for (const v of valid) {
+    const rel = reliability && reliability[v.advisor] && reliability[v.advisor][bucket]
+      ? reliability[v.advisor][bucket].rel : 0.5;
+    const inputQ = typeof v.input_quality === 'number' ? v.input_quality : 1.0;
+    sum += dirOf(v.stance) * v.confidence * rel * inputQ;
+    confWeighted += v.confidence;
+    confDen++;
+    counts[v.stance] = (counts[v.stance] || 0) + 1;
+  }
+  sum = Math.round(sum * 100) / 100;
+  const stance = sum >= SYNTH_THRESHOLD ? '출병' : sum <= -SYNTH_THRESHOLD ? '반대' : '관망';
+  // 불일치율 = 유효 의견 중 최다 입장이 아닌 비율(머릿수 기준, 폴백 제외 — REQ-031 유지)
   const maxCount = Math.max(...Object.values(counts));
   const disagreement = Math.round((1 - maxCount / valid.length) * 1000) / 10;
   return {
-    insufficient: false, stance, tally,
-    confidence: weightSum > 0 ? Math.round((confWeighted / weightSum) * 10) / 10 : null,
+    insufficient: false, stance, sum, counts, bucket,
+    confidence: confDen > 0 ? Math.round((confWeighted / confDen) * 10) / 10 : null,
     disagreement,
   };
 }
@@ -245,6 +280,8 @@ async function runCouncil(agendas, opts) {
       agenda_type: a.agenda_type, advisor,
       stance: normalizeStance(voice.stance, a.agenda_type),
       confidence: voice.confidence, rationale: voice.rationale,
+      // 입력 품질(지령 017): 명시값 > 폴백 0.5 > 기본 1.0
+      input_quality: voice.input_quality != null ? voice.input_quality : (voice.source === 'fallback' ? 0.5 : 1.0),
       source: voice.source, rank_at_time: rankOf(advisor, opts),
       score_result: 'pending', rel_return: null, scored_at: null,
       disagreement: voice.disagreement !== undefined ? voice.disagreement : null,
@@ -270,12 +307,13 @@ async function runCouncil(agendas, opts) {
     // 제갈량 종합(이번에 새로 쓴 행 + 기존 행 합산 — 멱등 재실행 대비)
     const all = existing.filter((r) => !r.type && r.agenda_id === a.id).concat(rows);
     const opinions = all.filter((r) => r.advisor !== '제갈량');
-    const syn = synthesize(opinions);
+    const reliability = computeReliability(opts);
+    const syn = synthesize(opinions, reliability, a.agenda_type);
     let synRow = null;
     if (!syn.insufficient && !haveKey.has(`${a.id}|제갈량`)) {
       synRow = mkRow('제갈량', {
         stance: syn.stance, confidence: Math.max(1, Math.min(5, Math.round(syn.confidence || 1))),
-        rationale: `가중 다수결: ${STANCES.map((s) => `${s} ${syn.tally[s]}`).join(' · ')}`,
+        rationale: `신뢰도 합산 ${syn.sum >= 0 ? '+' : ''}${syn.sum}(${STANCES.map((s) => `${s} ${syn.counts[s] || 0}`).join(' · ')} — 임계 ±${SYNTH_THRESHOLD}, ${syn.bucket === 'direction' ? '방향' : '타이밍'} 신뢰도)`,
         source: 'synthesis', disagreement: syn.disagreement,
       });
       rows.push(synRow);
@@ -301,7 +339,7 @@ function normalizeStance(stance, agendaType) {
 }
 
 module.exports = {
-  runCouncil, synthesize, readVerdicts, appendLines, verdictsFile,
+  runCouncil, synthesize, computeReliability, readVerdicts, appendLines, verdictsFile,
   readRanks, writeRanks, ranksFile, normalizeStance,
   ADVISORS_RULE, ADVISORS_AI, STANCES,
 };
