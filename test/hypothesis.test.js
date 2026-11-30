@@ -266,10 +266,10 @@ test('시나리오7·8: patterns.md 이관 — 20개 전수·상태 원본 일�
     const after = crypto.createHash('sha256').update(fs.readFileSync(PATTERNS)).digest('hex');
     assert.equal(after, before, '원본 patterns.md 수정 금지');
 
-    // 20개 전수
-    const codes = ['A1', 'A2', 'A3', 'A4', 'A5', 'A6', 'B1', 'B2', 'B3', 'B4', 'B5', 'B6', 'C1', 'C2', 'C3', 'C4', 'C5', 'D1', 'D2', 'D3'];
+    // 21개 전수(B7은 2026-11-26 군주 등록 — refs 동기화로 유입)
+    const codes = ['A1', 'A2', 'A3', 'A4', 'A5', 'A6', 'B1', 'B2', 'B3', 'B4', 'B5', 'B6', 'B7', 'C1', 'C2', 'C3', 'C4', 'C5', 'D1', 'D2', 'D3'];
     const all = hyp.list({ dataDir: dir });
-    assert.equal(rpt.hypotheses, 20, '이관 가설 20');
+    assert.equal(rpt.hypotheses, 21, '이관 가설 21(B7 포함)');
     for (const c of codes) {
       assert.ok(all.some((h) => h.code === c), `존재: ${c}`);
     }
@@ -286,22 +286,23 @@ test('시나리오7·8: patterns.md 이관 — 20개 전수·상태 원본 일�
     for (const c of ['A2', 'B3', 'C1', 'D1']) assert.ok(!st(c).judge_expr, `${c} 판정식 비움(군주)`);
 
     // 증거 수 대사: 증거 칸이 있고 '기록 예정'이 아닌 가설 15개 = 증거 15건
-    assert.equal(rpt.evidences, 15, '증거 15건(A6 + B4 + C5, 예정 2건 제외)');
+    assert.equal(rpt.evidences, 15, '증거 15건 — 예정 2건(B5·B6)과 증거 0 비고(B7) 제외');
     const totalEv = all.reduce((s, h) => s + h.evidence_count, 0);
     assert.equal(totalEv, rpt.evidences, '장부 집계 일치');
     // 예정 항목은 0건
     assert.equal(st('B5').evidence_count, 0);
     assert.equal(st('B6').evidence_count, 0);
+    assert.equal(st('B7').evidence_count, 0, 'B7 비고 증거 0 — 증거로 세지 않음');
 
     // 이관 리포트 파일
     const rp = path.join(dir, 'hypothesis', 'migration_report.md');
     assert.ok(fs.existsSync(rp), '이관 리포트');
-    assert.match(fs.readFileSync(rp, 'utf8'), /20.*15|가설 20/s, '대사 수치');
+    assert.match(fs.readFileSync(rp, 'utf8'), /21.*15|가설 21/s, '대사 수치(B7 포함 21·증거 15)');
 
     // 멱등: 재실행해도 중복 생성 없음
     const rpt2 = hyp.migratePatterns(PATTERNS, { dataDir: dir });
     assert.equal(rpt2.skipped, true, '재이관 방지');
-    assert.equal(hyp.list({ dataDir: dir }).length, 20);
+    assert.equal(hyp.list({ dataDir: dir }).length, 21);
   } finally {
     rm(dir);
   }

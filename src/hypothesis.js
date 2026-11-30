@@ -359,7 +359,8 @@ function migratePatterns(srcPath, opts) {
     }, opts);
     hypN++;
     const ev = (r.evidenceCell || '').trim();
-    if (ev && !/기록 예정/.test(ev)) {
+    // '기록 예정'과 '증거 0'(등록 비고만 있는 신규 가설 — 예: B7)은 증거 0건
+    if (ev && !/기록 예정/.test(ev) && !/증거\s*0/.test(ev)) {
       addEvidence({
         hypothesis_id: h.id, evidence_date: firstDate(ev), note: ev,
         outcome: 'success', kind: 'observation', judged_by: '군주',
