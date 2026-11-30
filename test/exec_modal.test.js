@@ -49,7 +49,7 @@ function fakeKis() {
       const u = new URL(req.url, 'http://x');
       received.push({ path: u.pathname });
       const reply = (o) => { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(o)); };
-      if (u.pathname === '/oauth2/tokenP') return reply({ access_token: 'FT', access_token_token_expired: '2026-11-26 23:59:59' });
+      if (u.pathname === '/oauth2/tokenP') return reply({ access_token: 'FT', access_token_token_expired: (new Date(Date.now() + 86400000).toISOString().slice(0, 10) + ' 23:59:59') });
       if (u.pathname.endsWith('inquire-balance')) return reply({ rt_cd: '0', output1: [], output2: [{ dnca_tot_amt: '900000', prvs_rcdl_excc_amt: '900000', tot_evlu_amt: '1000000' }] });
       if (u.pathname.endsWith('order-cash')) return reply({ rt_cd: '0', msg1: '정상', output: { KRX_FWDG_ORD_ORGNO: '00950', ODNO: '0000117057' } });
       if (u.pathname.endsWith('inquire-daily-ccld')) return reply({ rt_cd: '0', output1: [{ ord_gno_brno: '00950', odno: '0000117057', orgn_odno: '', sll_buy_dvsn_cd_name: '매수', prdt_name: 'x', ord_qty: '3', ord_unpr: '61500', tot_ccld_qty: '3', avg_prvs: '61500', rmn_qty: '0', cncl_yn: 'N', ord_tmd: '093001' }] });

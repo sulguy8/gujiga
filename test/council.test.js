@@ -56,9 +56,9 @@ test('시나리오1: 안건 1건 → 의견 7건+synthesis 1건, 전부 형식 O
   try {
     await run(dir, [agenda()]);
     const rows = readVerdicts(dir);
-    assert.equal(rows.length, 8, '7+1건');
+    assert.equal(rows.length, 10, '정식 7+견습 2(주유·서서)+제갈량 1 — 지령 017 단계 4');
     const advisors = rows.map((r) => r.advisor).sort();
-    assert.deepEqual(advisors, ['가후', '곽가', '노숙', '법정', '순욱', '육손', '장송', '제갈량'].sort(), '책사 7인+제갈량');
+    assert.deepEqual(advisors, ['가후', '곽가', '노숙', '법정', '순욱', '육손', '장송', '제갈량', '주유', '서서'].sort(), 'entry: 정식 7+견습 2+제갈량(사마의는 hold 전용이라 없음)');
     for (const r of rows) {
       assert.ok(['출병', '관망', '반대', '회군'].includes(r.stance), '입장 4종');
       assert.ok(Number.isInteger(r.confidence) && r.confidence >= 1 && r.confidence <= 5, '확신 1~5');
@@ -201,7 +201,7 @@ test('시나리오10: 안건 3건 동시 처리 — AI 호출 ≤1회·레코드
     await run(dir, [agenda(), agenda({ id: 'AG-2', ticker: '007810' }), agenda({ id: 'AG-3', ticker: '458870', agenda_type: 'hold' })],
       { aiCall: (a) => { calls++; return aiOk(a); } });
     assert.ok(calls <= 1, `호출 ${calls} ≤ 1(공유)`);
-    assert.equal(readVerdicts(dir).length, 24, '안건 3 × (7+1)');
+    assert.equal(readVerdicts(dir).length, 31, 'entry 2건 × 10 + hold 1건 × 11(사마의 포함)');
   } finally { rm(dir); }
 });
 
@@ -232,7 +232,7 @@ test('경계2: 유효 의견 3건(AI 전원 폴백) → synthesis 레코드 없�
     assert.ok(res.results[0].insufficient, '의견 불충분 표시');
     const rows = readVerdicts(dir);
     assert.equal(rows.filter((r) => r.advisor === '제갈량').length, 0, 'synthesis 미기록');
-    assert.equal(rows.length, 7, '의견 7건만');
+    assert.equal(rows.length, 9, '정식 7+견습 2 — synthesis 없음');
   } finally { rm(dir); }
 });
 
@@ -257,7 +257,7 @@ test('멱등: 같은 안건 2회 실행 — 레코드 8건 유지·정상 종료
   try {
     await run(dir, [agenda()]);
     await run(dir, [agenda()]);
-    assert.equal(readVerdicts(dir).length, 8, '중복 0');
+    assert.equal(readVerdicts(dir).length, 10, '중복 0');
   } finally { rm(dir); }
 });
 
@@ -289,5 +289,85 @@ test('결정①②: 보유 +1(hold 전용·entry는 출병 정규화)·AI 정보
     await run(dir, [agenda()]); // 장송은 DART 전 '정보 없음' 폴백
     const jang = readVerdicts(dir).find((x) => x.advisor === '장송');
     assert.equal(jang.input_quality, 0.5, '정보 없음 → 0.5');
+  } finally { rm(dir); }
+});
+
+// ===== 지령 017 단계 4: 견습 3인(주유·사마의·서서 — 가중 0·표결 제외·채점 동일) =====
+test('단계4-1: 사마의(hold 전용) — 반납률 50% 회군·apprentice 표시·표결 제외', async () => {
+  const dir = makeTmpDir();
+  try {
+    const hold = agenda({
+      id: 'AG-HOLD', agenda_type: 'hold',
+      inputs: {
+        bars: upBars(), marketForeignStreak: 3, stopDistPct: 10, captiveToday: false,
+        holding: { stopDistPct: 10, flagDistPct: 2, deadlineDdays: 5, maxDrawbackPct: 55, eventSoon: false },
+      },
+    });
+    const res = await run(dir, [hold]);
+    const rows = readVerdicts(dir);
+    const sma = rows.find((r) => r.advisor === '사마의');
+    assert.ok(sma, 'hold 안건에 사마의 존재');
+    assert.equal(sma.apprentice, true);
+    assert.deepEqual(sma.rank_at_time, { rank: 'apprentice', weight: 0 }, '견습 가중 0');
+    assert.equal(sma.stance, '회군', '최고 평가익 대비 55% 반납 → 회군 검토');
+    // 표결 제외: 견습이 아무리 세도 본 합계 불변 — synthesize 직접 검증
+    const mk = (advisor, stance, confidence, ap) => ({ advisor, stance, confidence, source: 'rule', apprentice: ap, rank_at_time: { rank: ap ? 'apprentice' : 'jongsa', weight: ap ? 0 : 1 } });
+    const r = council.synthesize([
+      mk('곽가', '관망', 2), mk('법정', '관망', 2), mk('가후', '관망', 2), mk('노숙', '관망', 2),
+      mk('주유', '출병', 5, true), mk('사마의', '보유', 5, true), mk('서서', '출병', 5, true),
+    ], { '주유': { timing: { rel: 0.9 }, direction: { rel: 0.9 } } }, 'hold');
+    assert.equal(r.stance, '관망', '견습 표결 제외 — 본 합계 0');
+    assert.ok(typeof r.apprenticeSum === 'number', '견습 참고 합계 별도');
+    assert.ok(r.apprenticeSum > 0, '견습 합계는 양수로 기록');
+  } finally { rm(dir); }
+});
+
+test('단계4-2: 주유·서서 — 데이터 없으면 정보 없음(iq 0.5), 서서 12월 대주주 시즌 근거', async () => {
+  const dir = makeTmpDir();
+  try {
+    await run(dir, [agenda({ id: 'AG-DEC', date: '2026-12-05' })]); // 12월 안건·테마/물량 데이터 없음
+    const rows = readVerdicts(dir);
+    const juyu = rows.find((r) => r.advisor === '주유');
+    assert.equal(juyu.raw_view, '정보 없음', '테마 데이터 없음');
+    assert.equal(juyu.input_quality, 0.5);
+    assert.equal(juyu.apprentice, true);
+    const seosu = rows.find((r) => r.advisor === '서서');
+    assert.equal(seosu.stance, '관망');
+    assert.match(seosu.rationale, /대주주|12월/, '12월 양도세 시즌 근거');
+    assert.equal(seosu.apprentice, true);
+    // entry 안건 — 사마의 없음(해당 없음)
+    assert.ok(!rows.some((r) => r.advisor === '사마의'), 'entry엔 사마의 제외');
+  } finally { rm(dir); }
+});
+
+test('단계4-3: 주유 명세 1:1 — 상위 테마·대장주·거래량 2배 이상이면 출병, 과열이면 반대. 견습 합계는 제갈량 행에 보존', async () => {
+  const dir = makeTmpDir();
+  try {
+    const a1 = agenda({ id: 'AG-THEME', inputs: Object.assign(agenda().inputs, { theme: { inTopTheme: true, isLeader: true, volumeMult: 3 } }) });
+    const res = await run(dir, [a1]);
+    const rows = readVerdicts(dir);
+    const juyu = rows.find((r) => r.advisor === '주유');
+    assert.equal(juyu.stance, '출병', '상위 테마 대장주 · 거래량 3배 — 화공 적기');
+    assert.match(juyu.rationale, /거래량 3배/);
+    // 과열이면 거래량과 무관하게 반대
+    const a2 = agenda({ id: 'AG-HOT', inputs: Object.assign(agenda().inputs, { theme: { inTopTheme: true, isLeader: true, volumeMult: 5, overheat: true } }) });
+    await run(dir, [a2]);
+    const hot = readVerdicts(dir).find((r) => r.agenda_id === 'AG-HOT' && r.advisor === '주유');
+    assert.equal(hot.stance, '반대', '과열 — 화공 금지');
+    // 견습 참고 합계가 반환·장부(제갈량 행)에 남는다
+    assert.ok(typeof res.results[0].apprenticeSum === 'number', 'runCouncil 반환에 apprenticeSum');
+    const syn = readVerdicts(dir).find((r) => r.agenda_id === 'AG-THEME' && r.advisor === '제갈량');
+    if (syn) assert.ok('apprentice_sum' in syn, '제갈량 행에 apprentice_sum 보존');
+  } finally { rm(dir); }
+});
+
+test('단계4-4: 서서 매물벽 — 52주 고점 부근 + 신용 8% = 악재 2개 → 반대', async () => {
+  const dir = makeTmpDir();
+  try {
+    const a = agenda({ id: 'AG-WALL', inputs: Object.assign(agenda().inputs, { supply: { creditRatio: 9, nearHigh52w: true } }) });
+    await run(dir, [a]);
+    const seosu = readVerdicts(dir).find((r) => r.advisor === '서서');
+    assert.equal(seosu.stance, '반대', '물량 부담 2개 이상');
+    assert.match(seosu.rationale, /매물벽/);
   } finally { rm(dir); }
 });

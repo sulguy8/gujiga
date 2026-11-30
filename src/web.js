@@ -604,7 +604,7 @@ function renderCouncil(opts, agendaFilter, dateFilter) {
         const am = amends.get(`${agendaId}|${o.advisor}`);
         const rawView = o.raw_view || (am && am.raw_view) || null; // 원본 의견('정보 없음' 등) 보존 표시
         const rationale = (am && am.rationale) || o.rationale;
-        const RANK_KO = { jongsa: '종사', chamgun: '참군', junglangjang: '군사중랑장' };
+        const RANK_KO = { jongsa: '종사', chamgun: '참군', junglangjang: '군사중랑장', apprentice: '견습' };
         const rankKo = o.rank_at_time ? `${RANK_KO[o.rank_at_time.rank] || esc(String(o.rank_at_time.rank))} x${esc(String(o.rank_at_time.weight))}` : '-';
         const src = o.source === 'fallback' ? '<span class="muted">폴백</span>' : o.source === 'rule' ? '숫자 규칙' : 'AI';
         const stanceCell = rawView ? `<span class="muted">${esc(rawView)}</span>` : esc(STANCE_BADGE[o.stance] || o.stance);

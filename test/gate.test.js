@@ -65,7 +65,7 @@ function fakeKis(cfg) {
       const u = new URL(req.url, 'http://x');
       received.push({ path: u.pathname, ts: Date.now(), query: Object.fromEntries(u.searchParams) });
       const reply = (o) => { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(o)); };
-      if (u.pathname === '/oauth2/tokenP') return reply({ access_token: 'FAKE-T', access_token_token_expired: '2026-11-26 23:59:59' });
+      if (u.pathname === '/oauth2/tokenP') return reply({ access_token: 'FAKE-T', access_token_token_expired: `${new Date(Date.now() + 24 * 3600 * 1000).toISOString().slice(0, 10)} 23:59:59` });
       if (u.pathname.endsWith('inquire-balance')) {
         const b = cfg.balance || { cash: 900000, total: 1000000 };
         return reply({ rt_cd: '0', msg1: '정상', output1: [], output2: [{ dnca_tot_amt: String(b.cash), prvs_rcdl_excc_amt: String(b.cash), tot_evlu_amt: String(b.total) }] });

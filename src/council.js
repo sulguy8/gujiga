@@ -144,6 +144,71 @@ function adviseGahu(agenda) {
 
 const RULE_FNS = { '곽가': adviseGwakga, '법정': adviseBeopjeong, '가후': adviseGahu };
 
+// ---------- 견습 3인(지령 017 단계 4 — 주유·사마의·서서: 가중 0·표결 제외·채점은 동일) ----------
+const ADVISORS_APPRENTICE = ['주유', '사마의', '서서'];
+
+// 주유 — 테마 순환(숫자): 테마 데이터 공급자 확정 전까지 '정보 없음'
+function adviseJuyu(agenda) {
+  const th = agenda.inputs && agenda.inputs.theme;
+  if (!th) {
+    return { stance: '관망', confidence: 1, rationale: '테마 데이터 미연결 — 정보 없음(출처·약관 검토 후 연결)', raw_view: '정보 없음', input_quality: 0.5 };
+  }
+  if (th.overheat) {
+    return { stance: '반대', confidence: 3, rationale: `화공 금지 — 과열(${th.overheatReason || '20일선 +20% 또는 테마 2일 연속 +5%'})` };
+  }
+  // 명세(지령 017): 테마 등락 상위 · 대장주 · 거래량 배수(평소 대비) — 셋 다 갖춰야 출병
+  if (th.inTopTheme && th.isLeader && typeof th.volumeMult === 'number' && th.volumeMult >= 2) {
+    return { stance: '출병', confidence: 3, rationale: `상위 테마 대장주 · 거래량 ${th.volumeMult}배 — 화공 적기` };
+  }
+  return { stance: '관망', confidence: 2, rationale: th.inTopTheme ? '상위 테마 소속 — 대장주·거래량 배수 추가 확인' : '상위 테마 아님' };
+}
+
+// 사마의 — 청산 전담(hold 전용): 보유가 없으면 '해당 없음'(레코드 생략 — undefined)
+function adviseSamaui(agenda) {
+  if (agenda.agenda_type !== 'hold') return undefined;
+  const h = agenda.inputs && agenda.inputs.holding;
+  if (!h) {
+    return { stance: '관망', confidence: 1, rationale: '보유 지표 미연결 — 정보 없음', raw_view: '정보 없음', input_quality: 0.5 };
+  }
+  const flags = [];
+  if (typeof h.stopDistPct === 'number' && h.stopDistPct <= 3) flags.push('성벽 근접');
+  if (h.flagReached === true) flags.push('깃발 도달·돌파');
+  if (typeof h.deadlineDdays === 'number' && h.deadlineDdays <= 1) flags.push('기한 임박(D-1 이내)');
+  if (typeof h.maxDrawbackPct === 'number' && h.maxDrawbackPct >= 50) flags.push(`최고 평가익 대비 ${h.maxDrawbackPct}% 반납`);
+  if (h.eventSoon === true) flags.push('근거 이벤트 전후');
+  if (flags.length > 0) {
+    return { stance: '회군', confidence: Math.min(5, 2 + flags.length), rationale: `회군 검토: ${flags.join(' · ')}` };
+  }
+  return { stance: '보유', confidence: 2, rationale: '청산 사유 없음 — 보유 유지' };
+}
+
+// 서서 — 숨은 매도 물량(숫자): 공급 데이터 확정 전까지 '정보 없음'. 12월 대주주 시즌은 날짜로 판정
+function adviseSeosu(agenda) {
+  const s = agenda.inputs && agenda.inputs.supply;
+  const taxSeason = Number(String(agenda.date || '').slice(5, 7)) === 12;
+  if (!s) {
+    return {
+      stance: '관망', confidence: 1,
+      rationale: taxSeason
+        ? '공급 데이터 미연결(정보 없음) — 단 12월 대주주 양도세 매도 시즌, 물량 부담 주의'
+        : '공급 데이터 미연결(신용·공매도·CB·보호예수) — 정보 없음',
+      raw_view: '정보 없음', input_quality: 0.5,
+    };
+  }
+  const flags = [];
+  if (typeof s.creditRatio === 'number' && s.creditRatio >= 8) flags.push(`신용잔고 ${s.creditRatio}%`);
+  if (typeof s.shortRatio === 'number' && s.shortRatio >= 5) flags.push(`공매도 비중 ${s.shortRatio}%`);
+  if (s.cbOverhang === true) flags.push('CB·BW 전환 물량');
+  if (s.lockupRelease === true) flags.push('보호예수 해제 임박');
+  if (s.nearHigh52w === true) flags.push('매물벽(52주 고점 부근)'); // 고점 물림 물량 — 명세(지령 017)
+  if (taxSeason) flags.push('12월 대주주 양도세 시즌');
+  if (flags.length >= 2) return { stance: '반대', confidence: Math.min(5, 1 + flags.length), rationale: `물량 부담: ${flags.join(' · ')}` };
+  if (flags.length === 1) return { stance: '관망', confidence: 2, rationale: `물량 주의: ${flags[0]}` };
+  return { stance: '관망', confidence: 2, rationale: '뚜렷한 물량 부담 없음' };
+}
+
+const APPRENTICE_FNS = { '주유': adviseJuyu, '사마의': adviseSamaui, '서서': adviseSeosu };
+
 // ---------- AI 4인 — 묶음 호출·형식 검증·폴백 ----------
 function fallbackVoice(reason) {
   return { stance: '관망', confidence: 1, rationale: reason, source: 'fallback' };
@@ -219,10 +284,21 @@ function computeReliability(opts) {
 // reliability: computeReliability 결과(없으면 전원 0.5). agendaType: entry=타이밍 / hold=방향 신뢰도.
 const SYNTH_THRESHOLD = 3;
 function synthesize(verdicts, reliability, agendaType) {
-  const valid = verdicts.filter((v) => v.source !== 'fallback' && v.source !== 'synthesis');
-  if (valid.length < 4) return { insufficient: true, stance: null, sum: null, disagreement: null };
+  // 견습(apprentice)은 표결 제외 — 참고 합계만 따로(지령 017 단계 4)
+  const valid = verdicts.filter((v) => v.source !== 'fallback' && v.source !== 'synthesis' && !v.apprentice);
+  const apprentices = verdicts.filter((v) => v.apprentice && v.source !== 'fallback' && v.source !== 'synthesis');
   const bucket = agendaType === 'hold' ? 'direction' : 'timing';
   const dirOf = (s) => ((s === '출병' || s === '보유') ? 1 : (s === '반대' || s === '회군') ? -1 : 0);
+  // 견습 참고 합계(같은 식 — 표결엔 미반영, 화면·보고용). 정식이 불충분해도 견습 참고치는 유실하지 않는다.
+  let apprenticeSum = 0;
+  for (const v of apprentices) {
+    const rel = reliability && reliability[v.advisor] && reliability[v.advisor][bucket]
+      ? reliability[v.advisor][bucket].rel : 0.5;
+    const inputQ = typeof v.input_quality === 'number' ? v.input_quality : 1.0;
+    apprenticeSum += dirOf(v.stance) * v.confidence * rel * inputQ;
+  }
+  apprenticeSum = Math.round(apprenticeSum * 100) / 100;
+  if (valid.length < 4) return { insufficient: true, stance: null, sum: null, disagreement: null, apprenticeSum };
   let sum = 0;
   let confWeighted = 0;
   let confDen = 0;
@@ -242,7 +318,7 @@ function synthesize(verdicts, reliability, agendaType) {
   const maxCount = Math.max(...Object.values(counts));
   const disagreement = Math.round((1 - maxCount / valid.length) * 1000) / 10;
   return {
-    insufficient: false, stance, sum, counts, bucket,
+    insufficient: false, stance, sum, counts, bucket, apprenticeSum,
     confidence: confDen > 0 ? Math.round((confWeighted / confDen) * 10) / 10 : null,
     disagreement,
   };
@@ -303,6 +379,20 @@ async function runCouncil(agendas, opts) {
       }
       rows.push(mkRow(adv, voices.get(`${a.id}|${adv}`) || fallbackVoice('군사 엔진 미연결(폴백)')));
     }
+    // 견습 3인(지령 017 단계 4): 가중 0·표결 제외·채점은 동일(apprentice:true).
+    // 사마의는 hold 전용(entry는 '해당 없음' — 레코드 생략). 승격은 채점 10건 뒤 군주 심사.
+    for (const adv of ADVISORS_APPRENTICE) {
+      if (haveKey.has(`${a.id}|${adv}`)) continue;
+      // 이미 종합(제갈량)까지 끝난 구장부 안건에 견습을 소급 추가하지 않는다(과거 날짜 행 → 즉시 채점 방지)
+      if (haveKey.has(`${a.id}|제갈량`)) continue;
+      const v = APPRENTICE_FNS[adv](a);
+      if (v === undefined) continue; // 해당 없음
+      const row = mkRow(adv, Object.assign({ source: 'rule' }, v));
+      row.apprentice = true;
+      row.raw_view = v.raw_view || null;
+      row.rank_at_time = { rank: 'apprentice', weight: 0 };
+      rows.push(row);
+    }
 
     // 제갈량 종합(이번에 새로 쓴 행 + 기존 행 합산 — 멱등 재실행 대비)
     const all = existing.filter((r) => !r.type && r.agenda_id === a.id).concat(rows);
@@ -316,6 +406,7 @@ async function runCouncil(agendas, opts) {
         rationale: `신뢰도 합산 ${syn.sum >= 0 ? '+' : ''}${syn.sum}(${STANCES.map((s) => `${s} ${syn.counts[s] || 0}`).join(' · ')} — 임계 ±${SYNTH_THRESHOLD}, ${syn.bucket === 'direction' ? '방향' : '타이밍'} 신뢰도)`,
         source: 'synthesis', disagreement: syn.disagreement,
       });
+      synRow.apprentice_sum = syn.apprenticeSum != null ? syn.apprenticeSum : null; // 견습 참고 합계 — 장부 보존(화면·보고용)
       rows.push(synRow);
     }
     appendLines(rows, opts);
@@ -327,6 +418,7 @@ async function runCouncil(agendas, opts) {
       synthesis: synRow || all.find((r) => r.advisor === '제갈량') || null,
       gahu: opinions.find((r) => r.advisor === '가후') || null, // 항상 별도 표시(REQ-032)
       insufficient: syn.insufficient === true,
+      apprenticeSum: syn.apprenticeSum != null ? syn.apprenticeSum : null, // 견습 참고 합계(표결 미반영)
     });
   }
   return { results };
@@ -342,5 +434,5 @@ function normalizeStance(stance, agendaType) {
 module.exports = {
   runCouncil, synthesize, computeReliability, readVerdicts, appendLines, verdictsFile,
   readRanks, writeRanks, ranksFile, normalizeStance,
-  ADVISORS_RULE, ADVISORS_AI, STANCES,
+  ADVISORS_RULE, ADVISORS_AI, ADVISORS_APPRENTICE, STANCES,
 };

@@ -58,7 +58,7 @@ function fakeKis() {
       const u = new URL(req.url, 'http://x');
       received.push({ path: u.pathname });
       const reply = (o) => { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(o)); };
-      if (u.pathname === '/oauth2/tokenP') return reply({ access_token: 'FT', access_token_token_expired: '2026-11-26 23:59:59' });
+      if (u.pathname === '/oauth2/tokenP') return reply({ access_token: 'FT', access_token_token_expired: (new Date(Date.now() + 86400000).toISOString().slice(0, 10) + ' 23:59:59') });
       if (u.pathname.endsWith('inquire-investor-daily-by-market')) {
         return reply({ rt_cd: '0', output: [{ stck_bsop_date: '20261124', frgn_ntby_tr_pbmn: '1200' }, { stck_bsop_date: '20261123', frgn_ntby_tr_pbmn: '-500' }] });
       }

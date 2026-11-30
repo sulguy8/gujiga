@@ -47,7 +47,7 @@ function fakeKis() {
       const u = new URL(req.url, 'http://x');
       received.push({ path: u.pathname, ts: Date.now() });
       const reply = (o) => { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(o)); };
-      if (u.pathname === '/oauth2/tokenP') return reply({ access_token: 'FAKE-KIS-TOKEN-zz', access_token_token_expired: '2026-11-26 23:59:59' });
+      if (u.pathname === '/oauth2/tokenP') return reply({ access_token: 'FAKE-KIS-TOKEN-zz', access_token_token_expired: (new Date(Date.now() + 86400000).toISOString().slice(0, 10) + ' 23:59:59') });
       if (u.pathname.endsWith('inquire-price')) return reply({ rt_cd: '0', msg1: '정상', output: { stck_prpr: '61500', prdy_ctrt: '1.2', stck_oprc: '61000', stck_hgpr: '61900', stck_lwpr: '60800', acml_vol: '100', prdy_vrss_vol_rate: '99' } });
       if (u.pathname.endsWith('inquire-balance')) return reply({ rt_cd: '0', msg1: '정상', output1: [], output2: [{ dnca_tot_amt: '900000', prvs_rcdl_excc_amt: '900000', tot_evlu_amt: '1000000' }] });
       if (u.pathname.endsWith('order-cash')) return reply({ rt_cd: '0', msg1: '정상', output: { KRX_FWDG_ORD_ORGNO: '00950', ODNO: '0000117057' } });

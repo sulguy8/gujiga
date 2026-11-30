@@ -65,7 +65,7 @@ function fakeKisServer(overrides) {
       const ov = overrides || {};
       if (u.pathname === '/oauth2/tokenP') {
         if (ov.tokenFail) return reply({ error_code: 'EGW00123', error_description: '발급 실패' }, 403);
-        return reply({ access_token: 'FAKE-ACCESS-TOKEN-abc', access_token_token_expired: '2026-11-26 23:59:59' });
+        return reply({ access_token: 'FAKE-ACCESS-TOKEN-abc', access_token_token_expired: (new Date(Date.now() + 86400000).toISOString().slice(0, 10) + ' 23:59:59') });
       }
       if (ov.rateLimitOnce && !ov._rated) {
         ov._rated = true;

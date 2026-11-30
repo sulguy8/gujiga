@@ -49,7 +49,7 @@ function fakeKis(cfg) {
       const u = new URL(req.url, 'http://x');
       received.push({ path: u.pathname, trId: req.headers['tr_id'], query: Object.fromEntries(u.searchParams) });
       const reply = (o) => { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(o)); };
-      if (u.pathname === '/oauth2/tokenP') return reply({ access_token: 'FT', access_token_token_expired: '2026-11-26 23:59:59' });
+      if (u.pathname === '/oauth2/tokenP') return reply({ access_token: 'FT', access_token_token_expired: (new Date(Date.now() + 86400000).toISOString().slice(0, 10) + ' 23:59:59') });
       if (u.pathname.endsWith('inquire-investor-daily-by-market')) {
         if (cfg.investorFail) return reply({ rt_cd: '1', msg1: '투자자 동향 실패' });
         // 필드명 frgn_ntby_tr_pbmn 은 fixture — 실제 관찰 1일에서 확인 항목(제안서 기재)
@@ -333,7 +333,7 @@ test('보완: overnight 프롬프트에 장부·계좌·키 정보가 없다', a
   try {
     // 민감 데이터를 환경에 심어 둔다 — 프롬프트에 새면 실패
     state.write('positions', [{ id: 'p1', account_type: 'real', symbol: '005930', qty: 88, avg_price: 61600, stop_price: 59000, target_price: 66000, deadline: '2026-12-05', status: 'open' }], { dataDir: s.dir });
-    secret.saveToken('kis_token_real', { token: 'SUPER-SECRET-TOKEN-XYZ', expires: '2026-11-26 23:59:59' }, { dataDir: s.dir });
+    secret.saveToken('kis_token_real', { token: 'SUPER-SECRET-TOKEN-XYZ', expires: (new Date(Date.now() + 86400000).toISOString().slice(0, 10) + ' 23:59:59') }, { dataDir: s.dir });
 
     // 가짜 CLI가 stdin(프롬프트)을 파일로 남기도록 교체
     const dumpFile = path.join(s.dir, 'stdin-dump.txt');

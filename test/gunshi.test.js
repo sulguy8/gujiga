@@ -122,7 +122,7 @@ function fakeKis() {
       const u = new URL(req.url, 'http://x');
       received.push({ path: u.pathname });
       const reply = (o) => { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(o)); };
-      if (u.pathname === '/oauth2/tokenP') return reply({ access_token: 'FT', access_token_token_expired: '2026-11-26 23:59:59' });
+      if (u.pathname === '/oauth2/tokenP') return reply({ access_token: 'FT', access_token_token_expired: (new Date(Date.now() + 86400000).toISOString().slice(0, 10) + ' 23:59:59') });
       if (u.pathname.endsWith('inquire-investor-daily-by-market')) {
         return reply({ rt_cd: '0', output: [
           { stck_bsop_date: '20261124', frgn_ntby_tr_pbmn: '1200' },
@@ -388,7 +388,7 @@ test('편승1: 군의 counsel 1회에 안건 2건 — verdicts 16건·counsel �
     }));
     assert.ok(r.council && r.council.results.length === 2, '책사단 결과 2안건');
     const rowsC = readCouncil(s.dir);
-    assert.equal(rowsC.length, 16, '안건 2 × (7+1)');
+    assert.equal(rowsC.length, 20, 'entry 2건 × 10(정식 7+견습 2+제갈량)');
     assert.equal(rowsC.find((x) => x.advisor === '노숙').source, 'ai', '편승 의견 반영');
     assert.equal(rowsC.find((x) => x.advisor === '곽가').source, 'rule', '규칙 책사');
     // counsel 호출은 1건뿐(안건 수와 무관 — 편승)
@@ -406,7 +406,7 @@ test('편승2: counsel 응답에 voices 없음 — AI 4인 폴백·규칙 3인 �
     assert.ok(r.council, '책사단 실행됨');
     const rowsC = readCouncil(s.dir);
     assert.equal(rowsC.filter((x) => x.source === 'fallback').length, 4, 'AI 4인 폴백(장송 포함)');
-    assert.equal(rowsC.filter((x) => x.source === 'rule').length, 3, '규칙 3인 정상');
+    assert.equal(rowsC.filter((x) => x.source === 'rule' && !x.apprentice).length, 3, '규칙 3인 정상(견습 제외)');
   } finally { await down(s); }
 });
 
@@ -429,7 +429,7 @@ test('편승4: 장중 insight 호출에 편승 — 같은 호출 응답으로 ho
     );
     assert.ok(d, 'insight 자체도 정상');
     const rowsC = readCouncil(s.dir);
-    assert.equal(rowsC.length, 8, '7+1건');
+    assert.equal(rowsC.length, 11, 'hold: 정식 7+견습 3(사마의 포함)+제갈량');
     assert.equal(rowsC.find((x) => x.advisor === '육손').stance, '회군', '장중 의견 반영(hold 안건 회군 유효)');
     const calls = rows(s.dir, 'strategist_log').filter((x) => x.type === 'call' && x.feature === 'insight');
     assert.equal(calls.length, 1, 'insight 호출 1회 공유');
