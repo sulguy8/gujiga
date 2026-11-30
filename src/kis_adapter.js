@@ -182,6 +182,22 @@ async function make(env, opts) {
       })).reverse(); // 과거→최신 오름차순
     },
 
+    // 기간 지정 일봉(지령 019 백테스트 — 과거 구간 수집용). KIS 응답은 최대 100건이라
+    // 긴 구간은 호출자(history.js)가 구간을 쪼개 반복 조회한다. 조회 전용.
+    async dailyCandleRange(code, startYmd, endYmd) {
+      const j = await call('GET', '/uapi/domestic-stock/v1/quotations/inquire-daily-itemchartprice', 'FHKST03010100', {
+        FID_COND_MRKT_DIV_CODE: 'J', FID_INPUT_ISCD: code,
+        FID_INPUT_DATE_1: startYmd, FID_INPUT_DATE_2: endYmd,
+        FID_PERIOD_DIV_CODE: 'D', FID_ORG_ADJ_PRC: '0',
+      });
+      if (j.rt_cd !== '0') throw new Error('기간 일봉 조회 실패 ' + (j.msg1 || '').trim());
+      return (j.output2 || []).filter((x) => x.stck_bsop_date).map((x) => ({
+        date: `${x.stck_bsop_date.slice(0, 4)}-${x.stck_bsop_date.slice(4, 6)}-${x.stck_bsop_date.slice(6, 8)}`,
+        open: +x.stck_oprc, high: +x.stck_hgpr, low: +x.stck_lwpr, close: +x.stck_clpr, vol: +x.acml_vol,
+        source: 'krx_official',
+      })).reverse(); // 과거→최신 오름차순
+    },
+
     // 지수 일봉(KRX 공식) — 코스피 '0001'·코스닥 '1001'. source='krx_official' 태그.
     // TR FHKUP03500100·FID_COND_MRKT_DIV_CODE='U' — **확정**(군주 확정 2026-11-25, 한투 공식 GitHub 예제 기준).
     async dailyIndexCandle(indexCode, days) {
@@ -193,6 +209,24 @@ async function make(env, opts) {
         FID_INPUT_DATE_1: ymd(start), FID_INPUT_DATE_2: ymd(end), FID_PERIOD_DIV_CODE: 'D',
       });
       if (j.rt_cd !== '0') throw new Error('지수 일봉 조회 실패 ' + (j.msg1 || '').trim());
+      return (j.output2 || []).filter((x) => x.stck_bsop_date).map((x) => ({
+        date: `${x.stck_bsop_date.slice(0, 4)}-${x.stck_bsop_date.slice(4, 6)}-${x.stck_bsop_date.slice(6, 8)}`,
+        open: +(x.bstp_nmix_oprc != null ? x.bstp_nmix_oprc : x.stck_oprc),
+        high: +(x.bstp_nmix_hgpr != null ? x.bstp_nmix_hgpr : x.stck_hgpr),
+        low: +(x.bstp_nmix_lwpr != null ? x.bstp_nmix_lwpr : x.stck_lwpr),
+        close: +(x.bstp_nmix_prpr != null ? x.bstp_nmix_prpr : x.stck_clpr),
+        vol: +x.acml_vol,
+        source: 'krx_official',
+      })).reverse();
+    },
+
+    // 기간 지정 지수 일봉(지령 019 백테스트). 응답 최대 100건 — 구간 분할은 호출자 몫. 조회 전용.
+    async dailyIndexCandleRange(indexCode, startYmd, endYmd) {
+      const j = await call('GET', '/uapi/domestic-stock/v1/quotations/inquire-daily-indexchartprice', 'FHKUP03500100', {
+        FID_COND_MRKT_DIV_CODE: 'U', FID_INPUT_ISCD: indexCode,
+        FID_INPUT_DATE_1: startYmd, FID_INPUT_DATE_2: endYmd, FID_PERIOD_DIV_CODE: 'D',
+      });
+      if (j.rt_cd !== '0') throw new Error('기간 지수 일봉 조회 실패 ' + (j.msg1 || '').trim());
       return (j.output2 || []).filter((x) => x.stck_bsop_date).map((x) => ({
         date: `${x.stck_bsop_date.slice(0, 4)}-${x.stck_bsop_date.slice(4, 6)}-${x.stck_bsop_date.slice(6, 8)}`,
         open: +(x.bstp_nmix_oprc != null ? x.bstp_nmix_oprc : x.stck_oprc),
