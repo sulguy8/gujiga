@@ -1,15 +1,15 @@
 # 모의 실전 연습 실행 명세 (아침 08:15, 마감 전 15:05 루틴이 함께 수행)
 
 한투 '모의'계좌에서만 주문한다. 실전(make('real')) 주문 함수는 절대 호출하지 않는다(실전 키는 시세 조회에만 사용).
-클라이언트: const kis = eval(await fs.readFile('<ASIDE_ROOT>\\trading\\kis_client.js','utf8')); const mock = await kis.make('mock'); const real = await kis.make('real');
+클라이언트: const kis = eval(await fs.readFile('C:\\Users\\조용수\\.aside\\u\\1\\trading\\kis_client.js','utf8')); const mock = await kis.make('mock'); const real = await kis.make('real');
 - 시세: real.price(code). 주문: mock.order/modify/cancel. 체결/미체결: mock.fills('YYYYMMDD'). 잔고: mock.balance().
 - REPL fetch 전 openTab('https://m.stock.naver.com') 하나, 끝나면 closeTab. 사용법 상세: trading\kis_notes.md.
-- 장부: <ASIDE_ROOT>\trading\mock_portfolio.md (이 파일만 수정). 지정가만. 가격은 kis.roundTick(가격, ETF여부, 'up'|'down').
+- 장부: C:\Users\조용수\.aside\u\1\trading\mock_portfolio.md (이 파일만 수정). 지정가만. 가격은 kis.roundTick(가격, ETF여부, 'up'|'down').
 
 ## 주문 인자 규칙 (2026-11-25 허도 관문 대비, 구·신 클라이언트 공통)
 - 모든 주문: mock.order(side, code, qty, price, { reason, nation, stop_price, target_price, deadline }). 빠뜨리면 새 관문에서 '출사표 불성립'으로 차단된다.
   - reason: 한 줄 근거(필수). nation: 촉='chok', 위='wi', 오='o'.
-  - hypothesis_ids(매수 필수, 2026-11-26 군주 결정): 근거 가설 ID 배열. 알지노믹스·씨어스 = ['B2'](지수 편입), 와이씨·디케이티 = ['B7'](실적 상향·수주 + 차트 4점 눌림), 그 밖의 종목은 장부 '진입 대기 규칙' 표의 근거 열을 따르고, 근거가 없으면 주문하지 않는다. 매도는 불필요. D계열(걸러내기)은 근거로 쓰지 않는다.
+  - hypothesis_ids(매수 필수, 2026-11-26 군주 결정): 근거 가설 ID 배열. 관문 장부 ID는 'HYP-' 접두어가 붙는다(B7 → 'HYP-B7'; 11/26 15:06 'B7'로 보내 no_rationale 차단됨). 알지노믹스·씨어스 = ['HYP-B2'](지수 편입), 와이씨·디케이티 = ['HYP-B7'](실적 상향·수주 + 차트 4점 눌림; B7 조건: 진입 시점 차트 점수 4점 이상일 때만 주문, 미만이면 관망 기록 — 2026-11-27 군주 상책), 그 밖의 종목은 장부 '진입 대기 규칙' 표의 근거 열을 따르고, 근거가 없으면 주문하지 않는다. 매도는 불필요. D계열(걸러내기)은 근거로 쓰지 않는다.
   - 모의 세력전은 근거 등급별 병력 상한을 적용하지 않는다(실전에만). 종목당 25만·나라별 2종목은 그대로.
   - 매수: stop_price = 장부 '손절(종가 미만)' 값, target_price = 장부 목표가(숫자). 목표가 날짜형(예: 12/10 장중 매도)이면 target_price = 지정가 x 1.10 (roundTick 'down')을 '참고 목표'로 넣고 실제 매도는 장부 규칙(날짜)을 따른다. deadline = 장부 '한도'(YYYY-MM-DD).
   - 매도: stop_price·target_price = 해당 보유 행 값, deadline = 오늘.
@@ -34,7 +34,7 @@
 5. 15:15까지 체결 확인(최대 2회, 5초 간격). 미체결은 취소하고 '미체결 주문'에서 제거, 사유 기록.
 
 ## 대시보드 갱신 (마감 전 15:05 절차의 마지막)
-- const mdb = eval(await fs.readFile('<ASIDE_ROOT>\\skills\\user\\mock-trading-status\\scripts\\dashboard.js','utf8')); await mdb.build();
+- const mdb = eval(await fs.readFile('C:\\Users\\조용수\\.aside\\u\\1\\skills\\user\\mock-trading-status\\scripts\\dashboard.js','utf8')); await mdb.build();
 - trading\dashboard\mock_dashboard.html 과 일별 스냅샷(trading\data\mock_equity.json)이 갱신된다. 실패해도 주문 절차에는 영향 없음(보고에 한 줄).
 
 ## 보고 (각 루틴 보고 끝에 '[모의 연습]' 2~4줄)
