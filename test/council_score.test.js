@@ -308,6 +308,8 @@ test('지령017-3b: 실력 신뢰도 — 축소 적중률 (적중+5)/(채점+10)
     const rel = council.computeReliability({ dataDir: dir });
     assert.equal(rel['곽가'].timing.rel, Math.round(((5 + 5) / (6 + 10)) * 1000) / 1000, '타이밍 (5+5)/(6+10)');
     assert.equal(rel['곽가'].direction.rel, Math.round(((0 + 5) / (1 + 10)) * 1000) / 1000, '방향 (0+5)/(1+10)');
-    assert.equal((rel['없는책사'] || { timing: { rel: 0.5 } }).timing.rel, 0.5, '무채점 기본 50%');
+    // 무채점 책사의 기본 50%는 synthesize 미주입 경로(council.test 시나리오6 r3)가 검증 — 여기선 의견만 있고 채점 0건인 책사
+    seedVerdict(dir, { id: 'CV-NB', agenda_id: 'AG-NB', advisor: '노숙' });
+    assert.equal(council.computeReliability({ dataDir: dir })['노숙'].timing.rel, 0.5, '채점 0건 → (0+5)/(0+10)=50%');
   } finally { rm(dir); }
 });
