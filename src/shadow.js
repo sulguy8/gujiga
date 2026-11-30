@@ -28,6 +28,7 @@ const state = require('./state');
 const paths = require('./paths');
 const scout = require('./scout');
 const scoutCouncil = require('./scout_council');
+const candidates = require('./candidates');
 const preclose = require('./preclose');
 const gunshi = require('./gunshi');
 const market = require('./market');
@@ -606,6 +607,40 @@ async function runOnce(opts) {
     });
     logJob(minutes > toMin('08:36') ? 'late' : 'run', 'council_0831', date, opts, { file: c.reportFile });
     ran.push('council_0831');
+  }
+
+  // 후보 탐색(지령 017 단계 6 / spec_weekly): 월요일 군의 뒤, 또는 신호등이 전일보다 늘어난 날.
+  // 결과는 '관찰(후보·미승인)'만 — watchlist(진입 대기)는 군주 승인 후에만. 유니버스 없으면 '해당 없음'.
+  if (minutes >= toMin('08:35') && hasRec(log, 'council_0831', date) && !hasRec(log, 'candidate_search', date)
+      && opts.providers && opts.providers.dailyBars) {
+    try {
+      const snapToday = market.loadSnapshot(date, opts);
+      const prevDate = calendar.prevTradingDay(date, opts);
+      const snapPrev = prevDate ? market.loadSnapshot(prevDate, opts) : null;
+      const sigOf = (s) => (s && Array.isArray(s.signals)) ? s.signals.filter((x) => x.on).length : null;
+      const due = candidates.candidateSearchDue(date, Object.assign({}, opts, {
+        isFirstTradingDay: isFirstTradingDayOfWeek(date, opts), // 월요일 휴장이면 주 첫 거래일(주간 초과수익과 동일 기준)
+        signalsToday: sigOf(snapToday), signalsPrev: sigOf(snapPrev),
+      }));
+      // due=false여도 당일 결과가 이미 있는데 완료 기록이 없으면(탐색 후 알림 단계 실패) 알림·기록만 재시도
+      const prevOut = state.read('candidates', opts);
+      const r = due ? await candidates.searchCandidates(Object.assign({}, opts))
+        : (prevOut && prevOut.date === date ? prevOut : null);
+      if (r) {
+        try {
+          await send(opts, {
+            kind: 'candidates', title: '후보 탐색(관찰·미승인)',
+            body: r.none ? `해당 없음 — ${r.reason}` : r.items.map((i) => `${i.name || i.symbol}(${i.basis})`).join(' · '),
+          });
+        } catch (e) {
+          // 알림 실패는 기록을 막지 않는다(결과는 state에 이미 보존)
+        }
+        logJob('run', 'candidate_search', date, opts, { found: r.items.length });
+        ran.push('candidate_search');
+      }
+    } catch (e) {
+      // 후보 탐색 실패는 본대를 막지 않는다(다음 틱 재시도 — 완료 기록 없음)
+    }
   }
 
   // 월요일(휴장이면 주 첫 거래일) 주간 초과수익 적립 + 4주 연속 경고(출사표 002)
