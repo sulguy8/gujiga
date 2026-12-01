@@ -13,7 +13,9 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const shadow = require('../src/shadow');
-const gate = require('../src/gate'); // 조회 전용(price/balance) — 주문은 그림자에서 호출하지 않는다
+const gate = require('../src/gate');
+const { makeBudget } = require('../src/call_budget'); // 그림자 조회 예산(지령 021 A2-f)
+const queryBudget = makeBudget({ perMinute: 30 }); // 조회 전용(price/balance) — 주문은 그림자에서 호출하지 않는다
 const state = require('../src/state');
 
 const cfgPath = path.join(__dirname, '..', 'config', 'shadow.json');
@@ -84,10 +86,10 @@ async function buildProviders() {
       return todayFills;
     },
     // 법정 종목별 수급(지령 017 단계 2 — 조회 전용, TR 실응답 확인 전 '(미검증-실응답)')
-    stockInvestor: async (symbol) => gate.query('real', 'investorByStock', [symbol, 10], gateOpts),
+    stockInvestor: queryBudget.wrap(async (symbol) => gate.query('real', 'investorByStock', [symbol, 10], gateOpts), 'stockInvestor'),
     // 책사단 안건 입력용 일봉(곽가 이동평균·법정 추세 — 조회 전용).
     // 180은 달력일(주말·휴장 포함) — 거래일 봉 약 120개 확보해 MA60 기울기(70봉+)까지 계산 가능.
-    dailyBars: async (symbol) => gate.query('real', 'dailyCandle', [symbol, 180], gateOpts),
+    dailyBars: queryBudget.wrap(async (symbol) => gate.query('real', 'dailyCandle', [symbol, 180], gateOpts), 'dailyBars'),
     // 약식 책사 회의(지령 017 단계 5)용 지수 당일 등락 — 코스피 지수 일봉 2개(조회 전용).
     // investorNet(시장 전체 외국인 한 단어)은 별도 범위 — 종목별 수급(단계 2)과 무관하게 아직 null.
     indexTrend: async () => {

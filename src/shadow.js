@@ -446,7 +446,6 @@ async function buildCouncilAgendas(date, opts) {
         if (rows.length > 0) {
           a.inputs.stockInvestor = {
             foreignStreak: streakOf(rows, 'foreign'), organStreak: streakOf(rows, 'organ'),
-            unverified: true, // TR FHKST01010900 실응답 확인 전(미검증-실응답) — 확인 후 이 줄 제거(관례: 태그 해제 지령)
           };
         }
       } catch (e) { /* 조회 실패 — 제한 판정 유지 */ }

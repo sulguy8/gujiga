@@ -280,7 +280,7 @@ test('단계2 주입: 연속 일수 계산 — 부호 혼합 중단·당일 행 
       { f: 2, o: 2 },
       '당일 제외 후 +2일 연속, 반전·NaN에서 중단'
     );
-    assert.equal(a1.inputs.stockInvestor.unverified, true, 'TR 실응답 확인 전 표기');
+    assert.equal(a1.inputs.stockInvestor.unverified, undefined, 'TR 실응답 확인됨(2026-12-01) — 미검증 표기 해제');
     const a2 = agendas.find((a) => a.ticker === '000660');
     assert.ok(a2 && a2.inputs.stockInvestor === undefined, '조회 실패 — 미주입(제한 판정 유지)');
   } finally { rm(dir); }

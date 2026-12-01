@@ -520,7 +520,7 @@ function start(opts) {
           logReq('ok');
           return reply(200, { ok: true, result: r });
         }
-        if (['price', 'balance', 'fills', 'dailyCandle', 'dailyCandleRange', 'dailyIndexCandleRange'].includes(fn)) { // Range 2종: 백테스트 수집(지령 019). dailyIndexCandle(단건)의 HTTP 미노출은 기존 의도 유지(내부 전용) — 군사 참고 지적 기록
+        if (['price', 'balance', 'fills', 'dailyCandle', 'dailyCandleRange', 'dailyIndexCandleRange', 'investorByStock'].includes(fn)) { // Range 2종: 백테스트 수집(지령 019). dailyIndexCandle(단건)의 HTTP 미노출은 기존 의도 유지(내부 전용) — 군사 참고 지적 기록
           const r = await gate.query(env, fn, args || [], gateOpts);
           logReq('ok');
           return reply(200, { ok: true, result: r });

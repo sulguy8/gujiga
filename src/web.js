@@ -504,7 +504,7 @@ function renderNations(opts, weekParam) {
 
   const H = pageHead('삼국 정립 — 촉·위·오');
   H.push(qc
-    ? `<p class="muted">평가 기준: ${esc(String(qc.updated_at))} 시세(그림자 최근 조회 — 실시간 아님)</p>`
+    ? `<p class="muted">평가 기준: ${esc(kstMDHM(qc.updated_at) || String(qc.updated_at))} KST 시세(그림자 최근 조회 — 실시간 아님)</p>`
     : '<p class="muted">시세 캐시 없음 — 평가는 원가(평단) 기준</p>');
   if (!integ.ok) {
     const n = integ.warnings.length;

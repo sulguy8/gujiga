@@ -73,13 +73,39 @@ async function make(env, opts) {
   const retryWait = opts.retryWaitMs != null ? opts.retryWaitMs : RETRY_WAIT_MS;
   const tokenName = `kis_token_${env}`;
 
-  // 호출 간격 보장(1.2초) — 토큰 발급 포함 전 호출 공용 큐
+  // 호출 간격 보장(1.2초) — 토큰 발급 포함 전 호출 공용 '우선순위 큐'(지령 021 A2-e).
+  // 기존 pace()는 명시적 큐가 없어 ① 동시 호출이 같은 last를 보고 함께 통과하는 레이스
+  // ② 주문이 조회 뒤에 줄 서는 문제(12-01 사고의 70초 지연 기여)가 있었다.
+  // 주문(isOrder)은 대기 중인 조회보다 항상 먼저 — 실전 주문이 조회 행렬에 밀리지 않는다.
   let last = 0;
-  async function pace() {
+  let laneBusy = false;
+  const lane = { order: [], query: [] };
+  async function lanePump() {
+    if (laneBusy) return;
+    const next = lane.order.shift() || lane.query.shift();
+    if (!next) return;
+    laneBusy = true;
     const w = last + gap - Date.now();
     if (w > 0) await sleep(w);
-    last = Date.now();
+    next();
   }
+  function acquire(isOrder) {
+    return new Promise((resolve) => {
+      lane[isOrder ? 'order' : 'query'].push(resolve);
+      lanePump();
+    });
+  }
+  function release() {
+    last = Date.now();
+    laneBusy = false;
+    lanePump();
+  }
+  // 슬롯 = '호출 시작 시각 간격'(기존 pace 의미 유지 — fetch 자체는 병렬 가능, 시작만 1.2초 간격)
+  async function paceLane(isOrder) {
+    await acquire(isOrder);
+    release();
+  }
+  const pace = () => paceLane(false); // 토큰 발급 등 — 조회 우선순위
 
   // 토큰: 메모리 캐시(ARC-005 — 복호화 값은 메모리에만) → 디스크 암호화 캐시 → 발급.
   // 디스크 캐시 복호화(DPAPI)는 호출마다가 아니라 1회만 수행한다.
@@ -113,7 +139,7 @@ async function make(env, opts) {
     }
     if (!j.access_token) {
       // 무한 재시도 금지 — 즉시 실패 보고(키·상세 미노출)
-      throw new Error(`토큰 발급 실패(${j.error_code || r.status}) — 재시도하지 않음`);
+      throw new Error(`토큰 발급 실패(${j.error_code || '응답 이상'}) — 재시도하지 않음`); // r은 블록 스코프 밖 — 상태코드 대신 고정 문구
     }
     secret.saveToken(tokenName, { token: j.access_token, expires: j.access_token_token_expired }, opts);
     memTok = { token: j.access_token, expMs: new Date(String(j.access_token_token_expired).replace(' ', 'T') + '+09:00').getTime() };
@@ -135,7 +161,7 @@ async function make(env, opts) {
   const isOrderTr = (trId) => /U$/.test(String(trId || '')); // 주문·정정·취소 TR은 U로 끝남
   async function call(method, pathName, trId, data, retry = 2) {
     const t = await token();
-    await pace();
+    await paceLane(isOrderTr(trId)); // 주문은 대기 중인 조회보다 우선(지령 021 A2-e)
     const headers = {
       'content-type': 'application/json; charset=utf-8',
       authorization: 'Bearer ' + t,
@@ -300,9 +326,8 @@ async function make(env, opts) {
     },
 
     // 종목별 투자자 매매동향(일별) — 법정 종목 수급(지령 017 단계 2).
-    // TR FHKST01010900('주식현재가 투자자') — 한투 공식 문서 기준. '(미검증-실응답)':
-    // 실전(real) 경유 첫 실조회(run-shadow 배선 — dailyCandle과 동일 관례)에서
-    // rt_cd·필드명(frgn_ntby_qty·orgn_ntby_qty) 확인 전까지 태그 유지. field 표식으로 실관찰.
+    // TR FHKST01010900('주식현재가 투자자') — **실관찰 확인됨**(2026-12-01 실응답: rt_cd 0,
+    // frgn_ntby_qty·orgn_ntby_qty 수신 — 지령 021 A3, 태그 해제. field 표식은 관찰 기록용 유지).
     async investorByStock(code, days) {
       const j = await call('GET', '/uapi/domestic-stock/v1/quotations/inquire-investor', 'FHKST01010900', {
         FID_COND_MRKT_DIV_CODE: 'J', FID_INPUT_ISCD: code,

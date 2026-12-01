@@ -432,3 +432,17 @@ test('지령020-본문지연: 헤더 수신 후 본문 중단 — 상한 안에 
     rm(dir);
   }
 });
+
+// ===== 지령 021 A2-e: 주문은 대기 중인 조회보다 우선 =====
+test('지령021-우선: 조회 행렬 뒤에 온 주문이 먼저 나간다', async () => {
+  const s = await setup({}, { gapMs: 120 });
+  try {
+    // 조회 4건을 큐에 쌓고, 직후 주문 1건 — 주문이 남은 조회들을 추월해야 한다
+    const done = [];
+    const queries = ['A', 'B', 'C', 'D'].map((k) => s.api.quote('005930').then(() => done.push('q' + k)));
+    const order = s.api.order('buy', '005930', 1, 61500).then(() => done.push('ORDER'));
+    await Promise.all([...queries, order]);
+    const orderPos = done.indexOf('ORDER');
+    assert.ok(orderPos < done.length - 1, `주문이 마지막이 아님(순서: ${done.join(',')}) — 조회 추월`);
+  } finally { await teardown(s); }
+});
