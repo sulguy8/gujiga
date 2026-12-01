@@ -438,7 +438,7 @@ async function submit(draft, opts) {
 
 // --- 조회 통로(관문용): 주문이 아닌 함수만 — price/balance/fills/dailyCandle ---
 const DAILY_CANDLE_CACHE = new Map(); // 상관 검사용 일봉 당일 캐시(지령 020 d)
-const QUERY_FNS = { price: 'quote', balance: 'balance', fills: 'fills', dailyCandle: 'dailyCandle', dailyIndexCandle: 'dailyIndexCandle', dailyCandleRange: 'dailyCandleRange', dailyIndexCandleRange: 'dailyIndexCandleRange', investorDaily: 'investorDaily', investorByStock: 'investorByStock' };
+const QUERY_FNS = { price: 'quote', balance: 'balance', fills: 'fills', dailyCandle: 'dailyCandle', dailyIndexCandle: 'dailyIndexCandle', dailyCandleRange: 'dailyCandleRange', dailyIndexCandleRange: 'dailyIndexCandleRange', investorDaily: 'investorDaily', investorDailyAt: 'investorDailyAt', investorByStock: 'investorByStock' };
 async function query(env, fn, args, opts) {
   const mapped = QUERY_FNS[fn];
   if (!mapped) throw new Error(`조회 불가 함수: ${fn} — 주문은 gate.submit만`);

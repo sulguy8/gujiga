@@ -325,6 +325,23 @@ async function make(env, opts) {
       return rows.slice(0, days || 10);
     },
 
+    // 시장별 투자자 — 기준일 지정 변형(지령 021 B1: 과거치 가능 범위 시험 — 군주 승인, 조회 전용).
+    // 이 TR은 기준일에서 과거로 내려주는 형태(실관찰) — 기준일을 과거로 주면 그 이전 구간이 나오는지 시험.
+    async investorDailyAt(baseYmd, days) {
+      const j = await call('GET', '/uapi/domestic-stock/v1/quotations/inquire-investor-daily-by-market', 'FHPTJ04040000', {
+        FID_COND_MRKT_DIV_CODE: 'U', FID_INPUT_ISCD: '0001',
+        FID_INPUT_DATE_1: baseYmd, FID_INPUT_DATE_2: baseYmd,
+        FID_INPUT_ISCD_1: 'KSP', FID_INPUT_ISCD_2: '0001',
+      });
+      if (j.rt_cd !== '0') throw new Error('투자자 과거치 조회 실패 ' + (j.msg1 || '').trim());
+      const rows = (j.output || j.output1 || []).filter((x) => x.stck_bsop_date).map((x) => ({
+        date: `${x.stck_bsop_date.slice(0, 4)}-${x.stck_bsop_date.slice(4, 6)}-${x.stck_bsop_date.slice(6, 8)}`,
+        foreignNet: +(x.frgn_ntby_tr_pbmn != null ? x.frgn_ntby_tr_pbmn : x.frgn_ntby_qty),
+      }));
+      rows.sort((a, b) => b.date.localeCompare(a.date));
+      return rows.slice(0, days || 300);
+    },
+
     // 종목별 투자자 매매동향(일별) — 법정 종목 수급(지령 017 단계 2).
     // TR FHKST01010900('주식현재가 투자자') — **실관찰 확인됨**(2026-12-01 실응답: rt_cd 0,
     // frgn_ntby_qty·orgn_ntby_qty 수신 — 지령 021 A3, 태그 해제. field 표식은 관찰 기록용 유지).

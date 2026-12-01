@@ -739,6 +739,47 @@ function renderCouncilMerit(opts) {
   return H.join('\n');
 }
 
+// 백테스트 결과판(지령 021 B7 — 읽기 전용): gujiga-data/backtest/c2_full.json을 표로.
+// 실행·갱신 버튼 없음 — 갱신은 bin/backtest-c2-full.js(장수)만.
+function renderBacktest(opts) {
+  const H = pageHead('백테스트 — C2 완전판');
+  H.push('<main><h2>백테스트(과거 데이터 모의 시험) — C2 재진입 신호등 → KODEX 200</h2>');
+  let j = null;
+  try {
+    j = JSON.parse(fs.readFileSync(path.join(paths2.resolveDataDir(opts), 'backtest', 'c2_full.json'), 'utf8'));
+  } catch (e) { /* 결과 없음 */ }
+  if (!j) {
+    H.push('<p class="muted">결과 없음 — bin\\backtest-c2-full.js 실행 후 표시된다</p></main></body></html>');
+    return H.join('\n');
+  }
+  H.push(`<p class="muted">실행 ${esc(kstMDHM(j.ran_at) || j.ran_at)} KST · 설계 ${esc(j.period.design.join('~'))} / 검증 ${esc(j.period.valid.join('~'))}</p>`);
+  H.push(`<p class="muted">데이터: KOSPI ${esc(j.data.kospi)} · VIX ${esc(j.data.vix)} · 투자자 ${esc(j.data.investor)} · SOX ${esc(j.data.sox)}</p>`);
+  H.push(`<p><b>${esc(j.proxyNote || '')}</b></p>`);
+  const num = (v, suf) => (v == null ? '-' : esc(String(v)) + (suf || '')); // 결측 안전 표시
+  const row = (k, s, bh) => `<tr><td>${esc(k)}</td><td class="num">${num(s.trades)}</td><td class="num">${s.winRatePct ?? '-'}%</td>` +
+    `<td class="num">${s.avgRetPct ?? '-'}%</td><td class="num">${s.medRetPct ?? '-'}%</td><td class="num">${s.mddPct ?? '-'}%</td>` +
+    `<td class="num">${s.stopOutPct ?? '-'}%</td><td class="num">${bh ?? '-'}%</td></tr>`;
+  for (const [label, pick] of [['설계 구간', 'design'], ['검증 구간', 'valid']]) {
+    H.push(`<section><h3>${label}</h3><table><tr><th>변형</th><th>거래</th><th>승률</th><th>평균</th><th>중앙</th><th>MDD</th><th>손절률</th><th>그냥 보유</th></tr>`);
+    for (const g of j.grid) H.push(row(g.key, g[pick], pick === 'design' ? g.buyHoldDesignPct : g.buyHoldValidPct));
+    H.push('</table></section>');
+  }
+  H.push('<section><h3>진입 임계 민감도(성벽 -4·보유 20·깃발 무)</h3><table><tr><th>임계</th><th>설계</th><th>검증</th><th>체결률</th></tr>');
+  for (const r of j.nminRows || []) {
+    H.push(`<tr><td>${esc(r.key)}</td><td class="num">${r.design.trades}건 ${r.design.avgRetPct ?? '-'}%</td>` +
+      `<td class="num">${r.valid.trades}건 ${r.valid.avgRetPct ?? '-'}%</td><td class="num">${r.fillRatePct ?? '-'}%</td></tr>`);
+  }
+  H.push('</table></section>');
+  const g0 = j.grid && j.grid[0];
+  if (g0) {
+    H.push(`<p class="muted">체결률 ${num(g0.fillRatePct, '%')} (시도 ${num(g0.attempts)} → 체결 ${num(g0.fillsCount)}) · 봉 결측 스킵 ${num(g0.skippedNoBar)} · ${esc(g0.fillRateNote || '')}</p>`);
+    H.push(`<p class="muted">${esc(g0.mddNote || '')}</p>`);
+  }
+  H.push(`<p class="muted">${esc(j.note || '')}</p>`);
+  H.push('<p><a href="/">군영 현황판으로</a></p></main></body></html>');
+  return H.join('\n');
+}
+
 function start(opts) {
   opts = opts || {};
   const cfg = loadConfig(opts);
@@ -809,6 +850,11 @@ function start(opts) {
     if (url === '/council/merit') {
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
       res.end(renderCouncilMerit(opts));
+      return;
+    }
+    if (url === '/backtest') { // 백테스트 결과(지령 021 B7 — 읽기 전용)
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      res.end(renderBacktest(opts));
       return;
     }
     if (url === '/' || url === '/index.html') {

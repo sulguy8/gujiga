@@ -486,3 +486,30 @@ test('지령018: 069500 보유 — 현황판 뱃지·논공행상 거래 행 기
     });
   } finally { rm(dir); }
 });
+
+// ===== 지령 021 B7: /backtest 읽기 전용 =====
+test('지령021: /backtest — 결과 파일 렌더(표·대리 표시), 없으면 안내', async () => {
+  const dir = makeTmpDir();
+  try {
+    await withServer(dir, {}, async (srv) => {
+      const r0 = await request(srv.port, { pathName: '/backtest' });
+      assert.match(r0.body, /결과 없음/, '결과 파일 없음 안내');
+    });
+    fs.mkdirSync(path.join(dir, 'backtest'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'backtest', 'c2_full.json'), JSON.stringify({
+      ran_at: '2026-12-01T08:00:00.000Z', period: { design: ['2021-01-01', '2023-12-31'], valid: ['2024-01-01', '2026-12-01'] },
+      data: { kospi: 'x', kodex: 'y', vix: '1517일', investor: '1449일', sox: '미연결' },
+      proxyNote: '대리·재정규화 — 시험',
+      grid: [{ key: '성벽-4/보유20/깃발무', design: { trades: 26, winRatePct: 38.5, avgRetPct: -0.79, medRetPct: -1.76, mddPct: -27.29, stopOutPct: 34.6 }, valid: { trades: 21, winRatePct: 57.1, avgRetPct: 2.83, medRetPct: 2.19, mddPct: -17.37, stopOutPct: 28.6 }, buyHoldDesignPct: -2.74, buyHoldValidPct: 139.31 }],
+      nminRows: [{ key: '신호 3/4 이상', design: { trades: 26, avgRetPct: -0.79 }, valid: { trades: 21, avgRetPct: 2.83 }, fillRatePct: 57.3 }],
+      note: '증거의 한 종류',
+    }), 'utf8');
+    await withServer(dir, {}, async (srv) => {
+      const r = await request(srv.port, { pathName: '/backtest' });
+      assert.match(r.body, /대리·재정규화/, '정직성 표시');
+      assert.match(r.body, /성벽-4\/보유20\/깃발무/, '그리드 표');
+      assert.match(r.body, /139\.31%/, '그냥 보유 비교');
+      assert.ok(!/<button|method="post"/i.test(r.body), '읽기 전용 — 버튼·폼 없음');
+    });
+  } finally { rm(dir); }
+});
