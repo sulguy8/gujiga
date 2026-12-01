@@ -439,3 +439,56 @@ test('지령014: 차단 응답 msg에 reason·note — 별칭 FIX-V는 통과', 
     await shutdown(s);
   }
 });
+
+// ===== 지령 020: 멱등 키·결과 복구·타임아웃(유령 오류 사고 방지) =====
+test('지령020-멱등: 같은 request_id 재전송 — 증권사 전송 1회·같은 응답, orderResult로 복구', async () => {
+  const s = await boot();
+  try {
+    const opt = Object.assign({}, DRAFT_OPT, { request_id: 'ASIDE-20261201-001' });
+    const p = { env: 'mock', fn: 'order', args: ['buy', '005930', 3, 61500, opt] };
+    const r1 = await call(s.gate.port, s.gateToken, p);
+    assert.equal(r1.json.ok, true, '1차 접수');
+    const sent1 = s.mockSrv.received.filter((x) => x.path.endsWith('order-cash')).length;
+    assert.equal(sent1, 1);
+    // 재전송(응답 유실 후 재시도 시나리오) — 전송 0 추가·저장된 같은 응답
+    const r2 = await call(s.gate.port, s.gateToken, p);
+    assert.equal(r2.json.ok, true);
+    assert.deepEqual(r2.json.result, r1.json.result, '같은 결과 재생');
+    assert.equal(s.mockSrv.received.filter((x) => x.path.endsWith('order-cash')).length, sent1, '중복 전송 0');
+    // orderResult 조회로도 복구
+    const q = await call(s.gate.port, s.gateToken, { env: 'mock', fn: 'orderResult', args: ['ASIDE-20261201-001'] });
+    assert.equal(q.json.status, 'done');
+    assert.equal(q.json.result.ok, true);
+    // 미지 request_id → not_found(재전송 가능 안내)
+    const q2 = await call(s.gate.port, s.gateToken, { env: 'mock', fn: 'orderResult', args: ['NOPE'] });
+    assert.equal(q2.json.status, 'not_found');
+  } finally { await shutdown(s); }
+});
+
+test('지령020-멱등: request_id 없는 기존 호출은 그대로 동작(하위 호환)', async () => {
+  const s = await boot();
+  try {
+    const p = { env: 'mock', fn: 'order', args: ['buy', '005930', 3, 61500, DRAFT_OPT] };
+    const r = await call(s.gate.port, s.gateToken, p);
+    assert.equal(r.json.ok, true);
+  } finally { await shutdown(s); }
+});
+
+test('지령020-불명복구: 주문 처리 예외 시 request_id에 결과 불명 저장 — 영구 pending 없음', async () => {
+  // 주문 경로만 응답을 멈추는 가짜 KIS(관문 e2e — ORDER_UNKNOWN이 done으로 저장되는지)
+  const s = await boot();
+  try {
+    // 어댑터 타임아웃을 짧게 다시 기동할 수 없으니, STOP 파일 대신 — guard 삭제로 submit 예외 유발은
+    // blocked라 부적합. 간단한 예외 경로: 잘못된 args로 gate.amend 예외 대신, 주문에서
+    // hypothesis_book 파일을 깨뜨려 submit 내부 예외를 만든다.
+    fs.writeFileSync(path.join(s.dir, 'state', 'hypothesis_book.json'), '{깨진 JSON', 'utf8');
+    const opt = Object.assign({}, DRAFT_OPT, { request_id: 'ASIDE-UNKNOWN-1' });
+    const r = await call(s.gate.port, s.gateToken, { env: 'mock', fn: 'order', args: ['buy', '005930', 3, 61500, opt] });
+    assert.equal(r.json.ok, false, '예외 — 실패 응답');
+    // 영구 pending이 아니라 '결과 불명' done으로 복구 가능
+    const q = await call(s.gate.port, s.gateToken, { env: 'mock', fn: 'orderResult', args: ['ASIDE-UNKNOWN-1'] });
+    assert.equal(q.json.status, 'done', '결과 불명도 조회 가능(영구 pending 방지)');
+    assert.equal(q.json.result.unknown, true);
+    assert.match(q.json.result.error, /새 request_id/, '재주문 절차 안내');
+  } finally { await shutdown(s); }
+});

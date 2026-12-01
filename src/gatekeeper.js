@@ -437,39 +437,114 @@ function start(opts) {
       const { env, fn, args } = payload || {};
       if (!['mock', 'real'].includes(env)) return reply(400, { ok: false, error: 'bad_env' });
 
+      // 요청별 로그(지령 020 — 사고 때 단계 분해가 불가능했던 원인): 시각·fn·env·소요·결과만.
+      // 심볼·수량은 남기되 키·토큰·계좌는 설계상 어디에도 없음.
+      const t0 = Date.now();
+      const logReq = (outcome, extra) => {
+        try {
+          console.log(`[gatekeeper] ${new Date().toISOString()} ${env}/${fn} ${Math.round(Date.now() - t0)}ms ${outcome}${extra ? ' ' + extra : ''}`);
+        } catch (e) { /* 로그 실패는 무시 */ }
+      };
+
       try {
         if (fn === 'order') {
           const [side, symbol, qty, price, opt] = args || [];
           // reason 필수(지시5) — 없는 주문은 받지 않는다
           if (!opt || typeof opt.reason !== 'string' || !opt.reason.trim()) {
+            logReq('rejected:no_reason');
             return reply(200, { ok: false, blocked: true, error: '주문 거부: reason(사유) 필수 — 출사표 없는 출병 금지' });
+          }
+          // 멱등 키(지령 020 — '접수됐는데 오류' 유령 사고 방지): 클라이언트 요청 ID.
+          // 같은 request_id 재전송이면 저장된 결과를 그대로 돌려준다(증권사 재전송 0).
+          // 전송 '전'에 pending을 기록해 두므로, 응답이 유실돼도 결과는 request_id로 복구 가능.
+          const reqId = opt.request_id != null ? String(opt.request_id) : null;
+          if (reqId) {
+            const prev = readRows(paths.resolveDataDir(gateOpts), 'order_request').filter((x) => x.request_id === reqId).pop();
+            if (prev && prev.status === 'done') {
+              logReq('idempotent_replay', `request_id=${reqId}`);
+              return reply(200, prev.response);
+            }
+            if (prev && prev.status === 'pending') {
+              // 같은 ID의 처리 중(또는 응답 유실) — 재실행 금지, 조회 안내
+              logReq('idempotent_pending', `request_id=${reqId}`);
+              return reply(200, { ok: false, pending: true, error: `처리 중(또는 응답 유실) — orderResult로 확인: request_id=${reqId}` });
+            }
+            ledger.append('order_request', {
+              id: crypto.randomUUID(), request_id: reqId, env, side, symbol, qty, price,
+              status: 'pending', created_at: new Date().toISOString(),
+            }, gateOpts);
           }
           const r = await gate.submit(asideDraft(env, side, symbol, qty, price, opt), gateOpts);
           // 차단 응답에 사유 코드·상세 note를 함께 담는다(지령 014) — Aside가 원인을 바로 알게.
           // detail은 ids·수치·안내문뿐이라 비밀 값 없음(gate 설계).
           const note = r.detail && r.detail.note ? r.detail.note : null;
-          return reply(200, r.ok
+          const response = r.ok
             ? { ok: true, result: r.result, fill: r.fill }
             : {
               ok: false, blocked: r.blocked === true, reason: r.reason || null, note,
               error: note ? `${r.error} — ${note}` : r.error,
+            };
+          if (reqId) {
+            // 응답 쓰기 실패와 무관하게 결과를 먼저 저장 — 클라이언트가 request_id로 복구
+            ledger.append('order_request', {
+              id: crypto.randomUUID(), request_id: reqId, env, status: 'done',
+              response, created_at: new Date().toISOString(),
+            }, gateOpts);
+          }
+          logReq(r.ok ? 'ok' : `blocked:${r.reason || 'error'}`, `${symbol} ${side} x${qty}${reqId ? ` request_id=${reqId}` : ''}`);
+          return reply(200, response);
+        }
+        // 주문 결과 조회(지령 020 b): 응답 유실 시 클라이언트가 request_id로 결과 복구
+        if (fn === 'orderResult') {
+          const [reqId] = args || [];
+          const rows = readRows(paths.resolveDataDir(gateOpts), 'order_request').filter((x) => x.request_id === String(reqId));
+          const done = rows.filter((x) => x.status === 'done').pop();
+          logReq(done ? 'found' : (rows.length ? 'pending' : 'not_found'), `request_id=${reqId}`);
+          if (done) return reply(200, { ok: true, status: 'done', result: done.response });
+          if (rows.length) {
+            const ageSec = Math.round((Date.now() - new Date(rows[rows.length - 1].created_at).getTime()) / 1000);
+            return reply(200, {
+              ok: true, status: 'pending', age_sec: ageSec,
+              note: `접수 처리 중(${ageSec}초 경과) — 완료 기록 없음. 60초 넘게 pending이면 주문체결조회로 접수 여부를 확인하고, 미접수 확인 시에만 '새 request_id'로 재주문(같은 ID 재전송은 영구 대기)`,
             });
+          }
+          return reply(200, { ok: true, status: 'not_found', note: '해당 request_id의 접수 기록 없음 — 주문이 관문에 도달하지 않았음(재전송 가능)' });
         }
         if (fn === 'modify') {
           const r = await gate.amend(env, args || [], gateOpts);
+          logReq('ok');
           return reply(200, { ok: true, result: r });
         }
         if (fn === 'cancel') {
           const r = await gate.revoke(env, args || [], gateOpts);
+          logReq('ok');
           return reply(200, { ok: true, result: r });
         }
         if (['price', 'balance', 'fills', 'dailyCandle', 'dailyCandleRange', 'dailyIndexCandleRange'].includes(fn)) { // Range 2종: 백테스트 수집(지령 019). dailyIndexCandle(단건)의 HTTP 미노출은 기존 의도 유지(내부 전용) — 군사 참고 지적 기록
           const r = await gate.query(env, fn, args || [], gateOpts);
+          logReq('ok');
           return reply(200, { ok: true, result: r });
         }
+        logReq('bad_fn');
         return reply(400, { ok: false, error: 'bad_fn' });
       } catch (e) {
         // 오류에 키·토큰이 섞이지 않도록 메시지만(게이트·어댑터 오류는 값 미포함 설계)
+        logReq('error', String(e.message || '').slice(0, 80));
+        // 주문 처리 중 예외(ORDER_UNKNOWN 포함)로 done 미기록이면 영구 pending 방지 —
+        // 전송 여부 불명을 명시해 기록(클라이언트는 orderResult에서 이 상태를 보고 체결조회로 확인)
+        try {
+          if (fn === 'order') {
+            const opt0 = (args || [])[4];
+            const rid = opt0 && opt0.request_id != null ? String(opt0.request_id) : null;
+            if (rid) {
+              ledger.append('order_request', {
+                id: crypto.randomUUID(), request_id: rid, env, status: 'done',
+                response: { ok: false, unknown: true, error: `결과 불명 — ${String(e.message || '').slice(0, 120)}. 주문체결조회로 확인 후, 미접수 확인 시 '새 request_id'로 재주문` },
+                created_at: new Date().toISOString(),
+              }, gateOpts);
+            }
+          }
+        } catch (e2) { /* 기록 실패 — 로그만 남음 */ }
         return reply(200, { ok: false, error: String(e.message || '관문 내부 오류') });
       }
     });

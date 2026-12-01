@@ -125,7 +125,23 @@ async function buildProviders() {
   };
 }
 
+let tickBusy = false; // 겹침 가드(지령 020): 이전 틱이 느릴 때 새 틱이 KIS 호출을 더 쌓는 것 방지
+let tickSkipped = 0;
 async function tick() {
+  if (tickBusy) {
+    tickSkipped++;
+    if (tickSkipped % 5 === 1) console.log(`[shadow] 이전 틱 진행 중 — 건너뜀(연속 ${tickSkipped}회). 길어지면 KIS 응답 지연 의심`);
+    return;
+  }
+  tickBusy = true;
+  try {
+    return await tickBody();
+  } finally {
+    tickBusy = false;
+    tickSkipped = 0;
+  }
+}
+async function tickBody() {
   try {
     const providers = await buildProviders();
     try {

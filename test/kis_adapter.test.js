@@ -370,3 +370,65 @@ test('roundTick: 호가 단위 계승', () => {
   assert.equal(kis.roundTick(1999, false, 'down'), 1999, '2천원 미만 1원');
   assert.equal(kis.roundTick(10003, true, 'up'), 10005, 'ETF 5원');
 });
+
+// ===== 지령 020: 응답 시간 상한 — 느린 증권사 응답에 무한 대기 금지 =====
+test('지령020-타임아웃: 조회는 상한 초과 시 즉시 실패, 주문은 ORDER_UNKNOWN(재전송 금지 안내)', async () => {
+  // 응답을 안 주는(지연) 가짜 서버
+  const slow = await new Promise((resolve) => {
+    const srv = http.createServer((req, res) => {
+      if (req.url === '/oauth2/tokenP') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify({ access_token: 'T', access_token_token_expired: (new Date(Date.now() + 86400000).toISOString().slice(0, 10) + ' 23:59:59') }));
+      }
+      // 조회·주문 모두 응답 보류(hang 재현)
+      setTimeout(() => { try { res.writeHead(200); res.end('{}'); } catch (e) {} }, 5000);
+    });
+    srv.listen(0, '127.0.0.1', () => resolve({ url: `http://127.0.0.1:${srv.address().port}`, close: () => new Promise((r) => srv.close(r)) }));
+  });
+  const dir = makeTmpDir();
+  try {
+    const api = await kis.make('mock', {
+      dataDir: dir, keysPath: setupKeys(dir), baseUrls: { mock: slow.url, real: slow.url },
+      gapMs: 5, callTimeoutMs: 300, // 시험용 상한 축소
+    });
+    // 조회 — 상한 초과 즉시 실패(메시지에 초과 명시, 키·URL 없음)
+    const t0 = Date.now();
+    await assert.rejects(() => api.quote('005930'), /조회 실패.*초과/, '조회 타임아웃');
+    assert.ok(Date.now() - t0 < 4800, '서버 지연(5초)보다 먼저 끊김 — 무한 대기 아님(병렬 부하 여유 포함)');
+    // 주문 — ORDER_UNKNOWN: 재전송 금지·체결조회 안내(주문은 도달했을 수 있음)
+    await assert.rejects(() => api.order('buy', '005930', 1, 61500), /ORDER_UNKNOWN.*재전송 금지.*체결조회/, '주문 결과 불명 구분');
+  } finally {
+    await slow.close();
+    rm(dir);
+  }
+});
+
+// ===== 지령 020-보강: 헤더만 오고 본문이 멈추는 hang — 본문 수신까지 타이머 보호 =====
+test('지령020-본문지연: 헤더 수신 후 본문 중단 — 상한 안에 끊김(106분 hang 재발 방지)', async () => {
+  const stall = await new Promise((resolve) => {
+    const srv = http.createServer((req, res) => {
+      if (req.url === '/oauth2/tokenP') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify({ access_token: 'T', access_token_token_expired: (new Date(Date.now() + 86400000).toISOString().slice(0, 10) + ' 23:59:59') }));
+      }
+      // 헤더는 즉시, 본문은 안 보냄(소켓 열린 채 유지 — 사고 재현)
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.write('{"rt_cd":'); // 일부만 흘리고 멈춤
+      setTimeout(() => { try { res.end('"0"}'); } catch (e) {} }, 5000);
+    });
+    srv.listen(0, '127.0.0.1', () => resolve({ url: `http://127.0.0.1:${srv.address().port}`, close: () => new Promise((r) => srv.close(r)) }));
+  });
+  const dir = makeTmpDir();
+  try {
+    const api = await kis.make('mock', {
+      dataDir: dir, keysPath: setupKeys(dir), baseUrls: { mock: stall.url, real: stall.url },
+      gapMs: 5, callTimeoutMs: 300,
+    });
+    const t0 = Date.now();
+    await assert.rejects(() => api.quote('005930'), /조회 실패/, '본문 중단도 상한에 걸림');
+    assert.ok(Date.now() - t0 < 4800, '서버 지연(5초)보다 먼저 끊김');
+  } finally {
+    await stall.close();
+    rm(dir);
+  }
+});

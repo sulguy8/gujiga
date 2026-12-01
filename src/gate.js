@@ -242,12 +242,22 @@ async function runChecks(draft, env, api, opts) {
   if (revenge) return { reason: 'revenge', detail: { date: today } };
 
   // 상관 0.7: 보유 종목과 최근 60거래일 일간 수익률 피어슨(지시4)
+  // 일봉은 당일 캐시(지령 020 d — 상관 검사가 주문마다 KIS를 N+1회 불러 주문 응답을 수 초씩
+  // 늦추던 것 방지. 일봉은 하루 안에 안 변하므로 (환경|심볼|날짜) 키 메모리 캐시).
   const positions = (state.read('positions', opts) || [])
     .filter((p) => p.status === 'open' && p.account_type === draft.account_type && p.symbol !== draft.symbol);
   if (positions.length > 0) {
+    const candleCached = async (symbol) => {
+      const key = `${paths.resolveDataDir(opts)}|${env}|${symbol}|${today}`; // dataDir 포함 — 환경 간 오염 방지
+      if (DAILY_CANDLE_CACHE.has(key)) return DAILY_CANDLE_CACHE.get(key);
+      const bars = await api.dailyCandle(symbol, 120);
+      DAILY_CANDLE_CACHE.set(key, bars);
+      if (DAILY_CANDLE_CACHE.size > 200) DAILY_CANDLE_CACHE.clear(); // 단순 상한(날짜 바뀌면 자연 미스)
+      return bars;
+    };
     let candBars;
     try {
-      candBars = await api.dailyCandle(draft.symbol, 120);
+      candBars = await candleCached(draft.symbol);
     } catch (e) {
       return { reason: 'correlation', detail: { note: 'data_unavailable', with: draft.symbol } };
     }
@@ -255,7 +265,7 @@ async function runChecks(draft, env, api, opts) {
     for (const p of positions) {
       let posBars;
       try {
-        posBars = await api.dailyCandle(p.symbol, 120);
+        posBars = await candleCached(p.symbol);
       } catch (e) {
         return { reason: 'correlation', detail: { note: 'data_unavailable', with: p.symbol } };
       }
@@ -396,11 +406,16 @@ async function submit(draft, opts) {
   try {
     res = await api.order(draft.side, draft.symbol, draft.qty, draft.price);
   } catch (e) {
+    // ORDER_UNKNOWN(지령 020): 주문이 증권사에 '도달했을 수 있는' 실패 — rejected로 오기록하면
+    // 실제 접수·체결 시 포지션·하루 손실 추적이 전부 빠진다(와이씨 사고의 정확한 경로).
+    // status='unknown'으로 구분해 수동 확인(주문체결조회) 대상임을 장부에 남긴다.
+    const unknown = /^ORDER_UNKNOWN/.test(String(e.message || ''));
     logOrder(Object.assign({}, baseRow, {
-      status: 'rejected', block_reason: null, detail: { error: e.message },
+      status: unknown ? 'unknown' : 'rejected', block_reason: null,
+      detail: { error: e.message, action: unknown ? '주문체결조회로 접수 여부 확인 필수 — 재전송 금지' : undefined },
       broker_order_no: null, filled_at: null,
     }), opts);
-    return { ok: false, error: e.message };
+    return { ok: false, unknown: unknown || undefined, error: e.message };
   }
   if (res.rt !== '0') {
     logOrder(Object.assign({}, baseRow, {
@@ -422,6 +437,7 @@ async function submit(draft, opts) {
 }
 
 // --- 조회 통로(관문용): 주문이 아닌 함수만 — price/balance/fills/dailyCandle ---
+const DAILY_CANDLE_CACHE = new Map(); // 상관 검사용 일봉 당일 캐시(지령 020 d)
 const QUERY_FNS = { price: 'quote', balance: 'balance', fills: 'fills', dailyCandle: 'dailyCandle', dailyIndexCandle: 'dailyIndexCandle', dailyCandleRange: 'dailyCandleRange', dailyIndexCandleRange: 'dailyIndexCandleRange', investorDaily: 'investorDaily', investorByStock: 'investorByStock' };
 async function query(env, fn, args, opts) {
   const mapped = QUERY_FNS[fn];

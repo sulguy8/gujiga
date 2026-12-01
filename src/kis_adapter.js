@@ -95,12 +95,22 @@ async function make(env, opts) {
       }
     }
     await pace();
-    const r = await fetch(base + '/oauth2/tokenP', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json; charset=utf-8' },
-      body: JSON.stringify({ grant_type: 'client_credentials', appkey: cfg.appkey, appsecret: cfg.appsecret }),
-    });
-    const j = await r.json();
+    const tokenAc = new AbortController();
+    const tokenTimer = setTimeout(() => tokenAc.abort(), 15000); // 토큰 발급도 상한(지령 020 — hang 방지)
+    let j;
+    try {
+      const r = await fetch(base + '/oauth2/tokenP', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json; charset=utf-8' },
+        body: JSON.stringify({ grant_type: 'client_credentials', appkey: cfg.appkey, appsecret: cfg.appsecret }),
+        signal: tokenAc.signal,
+      });
+      j = await r.json(); // 본문 수신까지 같은 타이머 보호(헤더-만-수신 hang 방지)
+    } catch (e) {
+      throw new Error(`토큰 발급 실패(${e.name === 'AbortError' || tokenAc.signal.aborted ? '15초 초과' : '연결 오류'}) — 재시도하지 않음`);
+    } finally {
+      clearTimeout(tokenTimer);
+    }
     if (!j.access_token) {
       // 무한 재시도 금지 — 즉시 실패 보고(키·상세 미노출)
       throw new Error(`토큰 발급 실패(${j.error_code || r.status}) — 재시도하지 않음`);
@@ -118,6 +128,11 @@ async function make(env, opts) {
   }
 
   // 공통 호출: 간격 보장 + '초당 건수 초과' 재시도(kis_client.js 관습, 최대 2회)
+  // + 응답 시간 상한(지령 020): 타임아웃 없던 fetch가 느린 KIS 응답에 수십 분 매달려
+  //   척후 106분 정지·주문 70초 지연을 만들었다. 조회 10초·주문 30초 상한.
+  //   주문(TTTC/VTTC ...U) 타임아웃은 '결과 불명'으로 구분해 던진다 — 주문이 이미 증권사에
+  //   도달했을 수 있으므로 호출자는 절대 재전송하지 말고 체결조회로 확인해야 한다.
+  const isOrderTr = (trId) => /U$/.test(String(trId || '')); // 주문·정정·취소 TR은 U로 끝남
   async function call(method, pathName, trId, data, retry = 2) {
     const t = await token();
     await pace();
@@ -128,8 +143,27 @@ async function make(env, opts) {
       tr_id: trId, custtype: 'P',
     };
     const url = base + pathName + (method === 'GET' ? '?' + new URLSearchParams(data).toString() : '');
-    const r = await fetch(url, method === 'GET' ? { headers } : { method: 'POST', headers, body: JSON.stringify(data) });
-    const j = await r.json();
+    const timeoutMs = opts.callTimeoutMs != null ? opts.callTimeoutMs : (isOrderTr(trId) ? 30000 : 10000);
+    const ac = new AbortController();
+    const timer = setTimeout(() => ac.abort(), timeoutMs);
+    // 타이머는 '본문 수신 완료'까지 보호(군사 지적 — 헤더만 오고 본문이 멈추는 hang 재발 방지:
+    // r.json()도 같은 abort 시그널 아래에서 읽고, clearTimeout은 그 뒤에 푼다)
+    let j;
+    try {
+      const r = await fetch(url, Object.assign(
+        method === 'GET' ? { headers } : { method: 'POST', headers, body: JSON.stringify(data) },
+        { signal: ac.signal }
+      ));
+      j = await r.json(); // abort 시 여기서도 끊김
+    } catch (e) {
+      if (isOrderTr(trId)) {
+        // 주문은 전송됐을 수 있다 — 재시도 금지, 결과 불명으로 구분(중복 주문 방지)
+        throw new Error(`ORDER_UNKNOWN: 주문 응답 수신 실패(${e.name === 'AbortError' || ac.signal.aborted ? timeoutMs + 'ms 초과' : '연결 오류'}) — 재전송 금지, 주문체결조회로 확인`);
+      }
+      throw new Error(`KIS 조회 실패(${e.name === 'AbortError' || ac.signal.aborted ? timeoutMs + 'ms 초과' : '연결 오류'})`);
+    } finally {
+      clearTimeout(timer);
+    }
     if (j.msg1 && /초당/.test(j.msg1) && retry > 0) {
       await sleep(retryWait);
       return call(method, pathName, trId, data, retry - 1);
