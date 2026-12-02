@@ -417,7 +417,8 @@ function start(opts) {
             created_at: new Date().toISOString(),
           }, gateOpts);
         }
-        return reply(200, r.ok ? { ok: true, result: r.result, fill: r.fill } : { ok: false, blocked: r.blocked === true, error: r.error });
+        if (r.fillPromise && typeof r.fillPromise.catch === 'function') r.fillPromise.catch(() => {}); // 지령 022: 체결 감시 비동기 분리
+        return reply(200, r.ok ? { ok: true, result: r.result, fill: r.fill || null, fill_status: r.fill_status || null } : { ok: false, blocked: r.blocked === true, error: r.error });
       });
       return;
     }
@@ -478,10 +479,12 @@ function start(opts) {
           // 차단 응답에 사유 코드·상세 note를 함께 담는다(지령 014) — Aside가 원인을 바로 알게.
           // detail은 ids·수치·안내문뿐이라 비밀 값 없음(gate 설계).
           const note = r.detail && r.detail.note ? r.detail.note : null;
+          // 지령 022: 접수 즉시 응답 — 체결은 비동기 감시(fillPromise는 응답·장부에 싣지 않고 분리 구동)
+          if (r.fillPromise && typeof r.fillPromise.catch === 'function') r.fillPromise.catch(() => {});
           const response = r.ok
-            ? { ok: true, result: r.result, fill: r.fill }
+            ? { ok: true, result: r.result, fill: r.fill || null, fill_status: r.fill_status || null }
             : {
-              ok: false, blocked: r.blocked === true, reason: r.reason || null, note,
+              ok: false, blocked: r.blocked === true, timeout: r.timeout === true || undefined, reason: r.reason || null, note,
               error: note ? `${r.error} — ${note}` : r.error,
             };
           if (reqId) {
@@ -494,21 +497,30 @@ function start(opts) {
           logReq(r.ok ? 'ok' : `blocked:${r.reason || 'error'}`, `${symbol} ${side} x${qty}${reqId ? ` request_id=${reqId}` : ''}`);
           return reply(200, response);
         }
-        // 주문 결과 조회(지령 020 b): 응답 유실 시 클라이언트가 request_id로 결과 복구
+        // 주문 결과 조회(지령 020 b → 022 보강): 항상 {ok, status: done|pending|unknown|not_found, result}
+        // 고정 스키마 — result 키는 어떤 상태에도 존재(없으면 null). 12/2 사건에서 Aside가
+        // pending 응답의 없는 result를 읽어 'undefined'로 오인한 재발 방지.
         if (fn === 'orderResult') {
           const [reqId] = args || [];
           const rows = readRows(paths.resolveDataDir(gateOpts), 'order_request').filter((x) => x.request_id === String(reqId));
           const done = rows.filter((x) => x.status === 'done').pop();
-          logReq(done ? 'found' : (rows.length ? 'pending' : 'not_found'), `request_id=${reqId}`);
+          const unknown = done && done.response && done.response.unknown === true;
+          logReq(done ? (unknown ? 'unknown' : 'found') : (rows.length ? 'pending' : 'not_found'), `request_id=${reqId}`);
+          if (done && unknown) {
+            return reply(200, {
+              ok: true, status: 'unknown', result: done.response,
+              note: '전송 여부 불명 — 주문체결조회(fills)로 접수 확인 후, 미접수 확인 시에만 새 request_id로 재주문',
+            });
+          }
           if (done) return reply(200, { ok: true, status: 'done', result: done.response });
           if (rows.length) {
             const ageSec = Math.round((Date.now() - new Date(rows[rows.length - 1].created_at).getTime()) / 1000);
             return reply(200, {
-              ok: true, status: 'pending', age_sec: ageSec,
+              ok: true, status: 'pending', result: null, age_sec: ageSec,
               note: `접수 처리 중(${ageSec}초 경과) — 완료 기록 없음. 60초 넘게 pending이면 주문체결조회로 접수 여부를 확인하고, 미접수 확인 시에만 '새 request_id'로 재주문(같은 ID 재전송은 영구 대기)`,
             });
           }
-          return reply(200, { ok: true, status: 'not_found', note: '해당 request_id의 접수 기록 없음 — 주문이 관문에 도달하지 않았음(재전송 가능)' });
+          return reply(200, { ok: true, status: 'not_found', result: null, note: '해당 request_id의 접수 기록 없음 — 주문이 관문에 도달하지 않았음(재전송 가능)' });
         }
         if (fn === 'modify') {
           const r = await gate.amend(env, args || [], gateOpts);

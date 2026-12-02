@@ -17,6 +17,7 @@ const http = require('node:http');
 const gatekeeper = require('../src/gatekeeper');
 const secret = require('../src/secret');
 const state = require('../src/state');
+const ledger = require('../src/ledger'); // 지령 022 — orderResult pending 스키마 테스트용
 const paths = require('../src/paths');
 
 function makeTmpDir() {
@@ -487,8 +488,38 @@ test('지령020-불명복구: 주문 처리 예외 시 request_id에 결과 불�
     assert.equal(r.json.ok, false, '예외 — 실패 응답');
     // 영구 pending이 아니라 '결과 불명' done으로 복구 가능
     const q = await call(s.gate.port, s.gateToken, { env: 'mock', fn: 'orderResult', args: ['ASIDE-UNKNOWN-1'] });
-    assert.equal(q.json.status, 'done', '결과 불명도 조회 가능(영구 pending 방지)');
+    assert.equal(q.json.status, 'unknown', '결과 불명은 unknown 상태로 조회(지령 022 — 4종 상태 분리, 영구 pending 방지)');
     assert.equal(q.json.result.unknown, true);
     assert.match(q.json.result.error, /새 request_id/, '재주문 절차 안내');
+  } finally { await shutdown(s); }
+});
+
+// ===== 지령 022: 주문 응답은 체결 감시를 기다리지 않고, orderResult는 항상 고정 스키마 =====
+test('지령022: 접수 즉시 응답(fillPollMax 미대기)·즉시 done+odno 조회, orderResult 4종 모두 result 키 보유', async () => {
+  // 체결 감시를 20초로 올려도(harness 기본 60ms) 응답은 감시를 기다리지 않아야 — 12/2 73초 사고 재현 방지
+  // (한도 12초 « 감시 20초: 전체 스위트 병렬 부하의 수 초 지연에 둔감하게)
+  const s = await boot({ fillPollMs: 500, fillPollMax: 20000 });
+  try {
+    const opt = Object.assign({}, DRAFT_OPT, { request_id: 'ASIDE-022-1' });
+    const t0 = Date.now();
+    const r = await call(s.gate.port, s.gateToken, { env: 'mock', fn: 'order', args: ['buy', '005930', 3, 61500, opt] });
+    const elapsed = Date.now() - t0;
+    assert.equal(r.json.ok, true);
+    assert.ok(elapsed < 12000, `주문 응답이 체결 감시(20초)를 기다리지 않음(${elapsed}ms)`);
+    assert.equal(r.json.fill, null, '체결은 비동기 — 응답에 fill 없음');
+    assert.equal(r.json.fill_status, 'pending');
+    // 접수 '직후' done+odno 조회 가능(지령 022 핵심 기대)
+    const q = await call(s.gate.port, s.gateToken, { env: 'mock', fn: 'orderResult', args: ['ASIDE-022-1'] });
+    assert.equal(q.json.status, 'done');
+    assert.equal(q.json.result.result.odno, '0000117057', '접수 즉시 odno 저장');
+    // pending 스키마: result 키가 null로라도 '항상' 존재(12/2 Aside의 result undefined 오인 방지)
+    ledger.append('order_request', { id: 'p1', request_id: 'PEND-022', env: 'mock', status: 'pending', created_at: new Date().toISOString() }, { dataDir: s.dir });
+    const qp = await call(s.gate.port, s.gateToken, { env: 'mock', fn: 'orderResult', args: ['PEND-022'] });
+    assert.equal(qp.json.status, 'pending');
+    assert.ok('result' in qp.json && qp.json.result === null, 'pending도 result 키 보유(null)');
+    // not_found 스키마
+    const qn = await call(s.gate.port, s.gateToken, { env: 'mock', fn: 'orderResult', args: ['NOPE-022'] });
+    assert.equal(qn.json.status, 'not_found');
+    assert.ok('result' in qn.json && qn.json.result === null, 'not_found도 result 키 보유(null)');
   } finally { await shutdown(s); }
 });

@@ -364,12 +364,17 @@ async function pollFill(api, odno, today, opts) {
 }
 
 // --- 단일 진입: submit(draft, opts) ---
-// draft: order_draft 형태 + qty·price(지정가)·reason. opts: { dataDir, keysPath, baseUrls, gapMs, now, fillPollMs, fillPollMax, adapter }
-// 반환: 차단 {ok:false, blocked:true, reason, detail} / 전송 {ok, result, fill} / 오류 {ok:false, error}
+// draft: order_draft 형태 + qty·price(지정가)·reason. opts: { dataDir, keysPath, baseUrls, gapMs, now, fillPollMs, fillPollMax, adapter, orderDeadlineMs }
+// 반환: 차단 {ok:false, blocked:true, reason, detail} / 상한 초과(미전송) {ok:false, timeout:true, error}
+//      / 전송 {ok:true, result, fill:null, fill_status:'pending', fillPromise} / 오류 {ok:false, error}
+// 지령 022: KIS 접수 즉시 submitted 기록·즉시 반환 — 체결 감시(pollFill)는 응답 뒤 비동기(fillPromise).
+//          주문 경로 전체 상한(기본 30초): 전송 '전' 초과는 안전 중단(미전송 — 재주문 안전),
+//          전송 중 초과는 기존 ORDER_UNKNOWN(어댑터 30초) 의미 유지.
 async function submit(draft, opts) {
   opts = opts || {};
   const env = draft.account_type === 'real' ? 'real' : 'mock';
   const today = kstParts(opts.now || new Date()).date;
+  const deadlineAt = Date.now() + (opts.orderDeadlineMs != null ? opts.orderDeadlineMs : 30000);
 
   let api;
   try {
@@ -401,6 +406,17 @@ async function submit(draft, opts) {
     return { ok: false, blocked: true, reason: block.reason, detail: block.detail, error: `관문 차단(${block.reason})` };
   }
 
+  // 경로 상한(지령 022): 검사 단계에서 상한을 넘겼으면 '전송 전' 안전 중단 — KIS 미전송이므로
+  // rejected로 기록(unknown 아님). 사건(10:42)에서 검사+gap 대기만 14초였던 경로의 폭주 방지.
+  if (Date.now() > deadlineAt) {
+    logOrder(Object.assign({}, baseRow, {
+      status: 'rejected', block_reason: null,
+      detail: { error: `주문 경로 상한 초과(검사 단계) — 미전송, 새 request_id로 재주문 안전`, deadline_ms: opts.orderDeadlineMs != null ? opts.orderDeadlineMs : 30000 },
+      broker_order_no: null, filled_at: null,
+    }), opts);
+    return { ok: false, timeout: true, error: '주문 경로 상한 초과 — 전송 전 중단(미전송, 재주문 안전)' };
+  }
+
   // 통과 → 전송(실전은 어댑터 비활성(TSK-012 전)이라 여기서 거부됨 — 전송 0 유지)
   let res;
   try {
@@ -425,15 +441,41 @@ async function submit(draft, opts) {
     return { ok: false, error: res.msg, result: res };
   }
 
-  // 체결조회(10초 간격 최대 1분 — ARC-003) 후 결과까지 기록(AC4)
-  const fill = await pollFill(api, res.odno, today, opts);
+  // 지령 022: KIS 접수 '즉시' submitted 기록 + 즉시 반환. 미체결로 끝나면 이 행이 최종(옛 단일행과
+  // 동일 의미·watchSorties의 예약 탐색 키). 체결 감시는 아래 비동기에서 2행째(filled)로 보강.
   logOrder(Object.assign({}, baseRow, {
-    status: fill.status, block_reason: null,
-    broker_order_no: res.odno || null,
-    filled_at: fill.status === 'filled' || fill.status === 'partial' ? new Date().toISOString() : null,
-    detail: fill.row ? { filled: fill.row.filled, remain: fill.row.remain, avgFill: fill.row.avgFill } : {},
+    status: 'submitted', block_reason: null,
+    broker_order_no: res.odno || null, filled_at: null,
+    detail: { fill_async: true },
   }), opts);
-  return { ok: true, result: res, fill: fill.row ? { filled: fill.row.filled, remain: fill.row.remain, status: fill.status } : null };
+
+  // 체결조회(10초 간격 최대 1분 — ARC-003)는 응답 '뒤' 비동기 — 응답을 쥐고 있던 73초 사고(12/2)의 수술점.
+  // 체결 도달 시 filled/partial/cancelled 행을 '추가'(2행 패턴 — watchSorties와 동일, 소비자는 filled만 집계).
+  // 멱등: 같은 (계좌, 주문번호)의 체결 행이 이미 있으면(watchSorties 선기록) 생략. 실패는 삼키고 상태만 반환.
+  const fillPromise = (async () => {
+    try {
+      const fill = await pollFill(api, res.odno, today, opts);
+      if (['filled', 'partial', 'cancelled'].includes(fill.status)) {
+        const dup = readLedger(paths.resolveDataDir(opts), 'order_log').some((r) =>
+          r.account_type === baseRow.account_type && r.broker_order_no === res.odno
+          && r.side === baseRow.side && ['filled', 'partial', 'cancelled'].includes(r.status));
+        if (!dup) {
+          logOrder(Object.assign({}, baseRow, {
+            status: fill.status, block_reason: null,
+            broker_order_no: res.odno || null,
+            filled_at: fill.status === 'filled' || fill.status === 'partial' ? new Date().toISOString() : null,
+            detail: fill.row ? { filled: fill.row.filled, remain: fill.row.remain, avgFill: fill.row.avgFill } : {},
+            source: 'gate_fill_async',
+          }), opts);
+        }
+      }
+      return fill;
+    } catch (e) {
+      return { status: 'error', error: String(e.message || '') }; // 감시 실패는 치명 아님 — fills 조회로 확인 가능
+    }
+  })();
+
+  return { ok: true, result: res, fill: null, fill_status: 'pending', fillPromise };
 }
 
 // --- 조회 통로(관문용): 주문이 아닌 함수만 — price/balance/fills/dailyCandle ---

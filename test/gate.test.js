@@ -391,33 +391,41 @@ test('시나리오11: 현령 한 종목 20만 초과·3번째 종목 → nation_
   }
 });
 
-// ===== 시나리오 12 + AC4: 통과 대조군 — 모의 접수 + 체결조회(10초/1분 정책) 결과까지 기록 =====
-test('시나리오12(AC4): 정상 모의 주문 접수 → 체결조회 결과까지 order_log 기록', async () => {
+// ===== 시나리오 12 + AC4(지령 022 개정): 접수 즉시 submitted·즉시 응답 → 체결은 비동기 행 추가 =====
+test('시나리오12(AC4·지령022): 모의 주문 접수 즉시 응답 → 비동기 체결조회로 filled 행 추가', async () => {
   const s = await boot();
   try {
     const r = await gate.submit(draft(), s.opts);
     assert.equal(r.ok, true);
     assert.equal(r.result.odno, '0000117057');
-    assert.equal(r.fill && r.fill.filled, 3, '체결 확인');
+    assert.equal(r.fill, null, '응답 시점 체결 정보 없음(지령 022 — 감시는 비동기)');
+    assert.equal(r.fill_status, 'pending');
+    const subs = logRows(s.dir).filter((x) => x.symbol === '005930' && x.status === 'submitted');
+    assert.equal(subs.length, 1, '접수 즉시 submitted 1행');
+    assert.equal(subs[0].broker_order_no, '0000117057');
+    const fill = await r.fillPromise;
+    assert.equal(fill.status, 'filled', '체결 확인(비동기)');
     const rows = logRows(s.dir).filter((x) => x.symbol === '005930' && x.status !== 'blocked');
-    assert.equal(rows.length, 1, '최종 1행');
-    assert.equal(rows[0].status, 'filled', '체결 상태 기록');
-    assert.equal(rows[0].broker_order_no, '0000117057');
-    assert.ok(rows[0].filled_at, 'filled_at 기록');
-    assert.ok(rows[0].confirmed === true && rows[0].reason === '테스트 출병', 'confirmed·reason 기록');
+    assert.equal(rows.length, 2, 'submitted + filled 2행(watchSorties와 동일 패턴)');
+    const f = rows.find((x) => x.status === 'filled');
+    assert.equal(f.broker_order_no, '0000117057');
+    assert.ok(f.filled_at, 'filled_at 기록');
+    assert.ok(f.confirmed === true && f.reason === '테스트 출병', 'confirmed·reason 기록');
     // 체결조회 호출이 일어났는지(가짜 서버)
     assert.ok(s.mockSrv.received.some((x) => x.path.endsWith('inquire-daily-ccld')), '체결조회 수행');
   } finally {
     await down(s);
   }
-  // 미체결이면 submitted로 기록(폴링 한도까지 시도)
+  // 미체결이면 submitted 1행 유지(감시 종료 후에도 행 추가 없음 — 옛 단일행 의미 보존)
   const s2 = await boot({ mock: { noFill: true } });
   s2.opts.fillPollMs = 20;
   s2.opts.fillPollMax = 400;
   try {
     const r2 = await gate.submit(draft(), s2.opts);
     assert.equal(r2.ok, true);
+    await r2.fillPromise; // 감시 종료까지 대기(폴링은 비동기로 수행됨)
     const rows2 = logRows(s2.dir).filter((x) => x.status !== 'blocked');
+    assert.equal(rows2.length, 1, '미체결은 1행 유지');
     assert.equal(rows2[0].status, 'submitted', '미체결은 submitted');
     assert.ok(s2.mockSrv.received.filter((x) => x.path.endsWith('inquire-daily-ccld')).length >= 2, '폴링 반복');
   } finally {
