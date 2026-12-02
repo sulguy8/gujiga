@@ -56,9 +56,14 @@ test('시나리오1: 안건 1건 → 의견 7건+synthesis 1건, 전부 형식 O
   try {
     await run(dir, [agenda()]);
     const rows = readVerdicts(dir);
-    assert.equal(rows.length, 10, '정식 7+견습 2(주유·서서)+제갈량 1 — 지령 017 단계 4');
+    assert.equal(rows.length, 10, '정식 8(7+서서 승격)+견습 1(주유)+제갈량 1 — 승격 2026-12-02');
     const advisors = rows.map((r) => r.advisor).sort();
-    assert.deepEqual(advisors, ['가후', '곽가', '노숙', '법정', '순욱', '육손', '장송', '제갈량', '주유', '서서'].sort(), 'entry: 정식 7+견습 2+제갈량(사마의는 hold 전용이라 없음)');
+    assert.deepEqual(advisors, ['가후', '곽가', '노숙', '법정', '순욱', '육손', '장송', '제갈량', '주유', '서서'].sort(), 'entry: 정식 8+견습 1+제갈량(사마의는 hold 전용이라 없음)');
+    const seosuRow = rows.find((r) => r.advisor === '서서');
+    assert.ok(!seosuRow.apprentice, '서서 승격 — apprentice 표식 없음');
+    assert.deepEqual(seosuRow.rank_at_time, { rank: 'jongsa', weight: 1 }, '서서 종사 x1');
+    const juyuRow = rows.find((r) => r.advisor === '주유');
+    assert.equal(juyuRow.apprentice, true, '주유만 견습 유지');
     for (const r of rows) {
       assert.ok(['출병', '관망', '반대', '회군'].includes(r.stance), '입장 4종');
       assert.ok(Number.isInteger(r.confidence) && r.confidence >= 1 && r.confidence <= 5, '확신 1~5');
@@ -224,15 +229,19 @@ test('경계1: 확신 0/6·입장 오탈자·근거 빈 문자열 → 폴백 대
 });
 
 // ===== 경계: 유효 3건 → 종합 생략 =====
-test('경계2: 유효 의견 3건(AI 전원 폴백) → synthesis 레코드 없음·불충분 표시', async () => {
+test('경계2: AI 전원 폴백이어도 유효 4건(규칙 3+서서 승격) → synthesis 생성, 유효 3건이면 불충분', async () => {
   const dir = makeTmpDir();
   try {
+    // 승격(2026-12-02) 뒤: AI 전원 폴백이어도 규칙 3인+서서(정식 rule)로 유효 4건 → 종합이 선다
     const res = await run(dir, [agenda()], { aiCall: () => { throw new Error('엔진 불가'); } });
-    assert.equal(res.results[0].synthesis, null, '종합 생략');
-    assert.ok(res.results[0].insufficient, '의견 불충분 표시');
+    assert.ok(!res.results[0].insufficient, 'AI 폴백이어도 유효 4건 — 종합 생성(승격 효과)');
     const rows = readVerdicts(dir);
-    assert.equal(rows.filter((r) => r.advisor === '제갈량').length, 0, 'synthesis 미기록');
-    assert.equal(rows.length, 9, '정식 7+견습 2 — synthesis 없음');
+    assert.equal(rows.filter((r) => r.advisor === '제갈량').length, 1, 'synthesis 기록');
+    assert.equal(rows.length, 10, '정식 8(폴백 포함)+견습 1(주유)+제갈량 1');
+    // '유효 <4 → 불충분' 로직 자체는 synthesize 직접 검증으로 유지
+    const mk = (advisor, stance) => ({ advisor, stance, confidence: 2, source: 'rule', rank_at_time: { rank: 'jongsa', weight: 1 } });
+    const few = council.synthesize([mk('곽가', '관망'), mk('법정', '관망'), mk('가후', '관망')], {}, 'entry');
+    assert.ok(few.insufficient, '유효 3건이면 여전히 불충분');
   } finally { rm(dir); }
 });
 
@@ -292,8 +301,8 @@ test('결정①②: 보유 +1(hold 전용·entry는 출병 정규화)·AI 정보
   } finally { rm(dir); }
 });
 
-// ===== 지령 017 단계 4: 견습 3인(주유·사마의·서서 — 가중 0·표결 제외·채점 동일) =====
-test('단계4-1: 사마의(hold 전용) — 반납률 50% 회군·apprentice 표시·표결 제외', async () => {
+// ===== 지령 017 단계 4 → 승격(군주 명 2026-12-02): 사마의·서서 정식(종사 x1·표결 참여), 주유만 견습 =====
+test('단계4-1(승격): 사마의(hold 전용) — 정식 종사 x1·표결 참여, 주유만 표결 제외', async () => {
   const dir = makeTmpDir();
   try {
     const hold = agenda({
@@ -307,18 +316,20 @@ test('단계4-1: 사마의(hold 전용) — 반납률 50% 회군·apprentice 표
     const rows = readVerdicts(dir);
     const sma = rows.find((r) => r.advisor === '사마의');
     assert.ok(sma, 'hold 안건에 사마의 존재');
-    assert.equal(sma.apprentice, true);
-    assert.deepEqual(sma.rank_at_time, { rank: 'apprentice', weight: 0 }, '견습 가중 0');
+    assert.ok(!sma.apprentice, '승격 — apprentice 표식 없음');
+    assert.deepEqual(sma.rank_at_time, { rank: 'jongsa', weight: 1 }, '정식 종사 x1');
     assert.equal(sma.stance, '회군', '최고 평가익 대비 55% 반납 → 회군 검토');
-    // 표결 제외: 견습이 아무리 세도 본 합계 불변 — synthesize 직접 검증
+    // 표결: 사마의·서서는 세어지고 주유(견습)만 제외 — synthesize 직접 검증
     const mk = (advisor, stance, confidence, ap) => ({ advisor, stance, confidence, source: 'rule', apprentice: ap, rank_at_time: { rank: ap ? 'apprentice' : 'jongsa', weight: ap ? 0 : 1 } });
-    const r = council.synthesize([
+    const base = [
       mk('곽가', '관망', 2), mk('법정', '관망', 2), mk('가후', '관망', 2), mk('노숙', '관망', 2),
-      mk('주유', '출병', 5, true), mk('사마의', '보유', 5, true), mk('서서', '출병', 5, true),
-    ], { '주유': { timing: { rel: 0.9 }, direction: { rel: 0.9 } } }, 'hold');
-    assert.equal(r.stance, '관망', '견습 표결 제외 — 본 합계 0');
-    assert.ok(typeof r.apprenticeSum === 'number', '견습 참고 합계 별도');
-    assert.ok(r.apprenticeSum > 0, '견습 합계는 양수로 기록');
+      mk('사마의', '보유', 5), mk('서서', '출병', 5),
+    ];
+    const r = council.synthesize(base.concat([mk('주유', '출병', 5, true)]), { '주유': { timing: { rel: 0.9 }, direction: { rel: 0.9 } } }, 'hold');
+    assert.ok(r.sum > 0, '승격 2인의 표가 본 합계에 반영');
+    assert.ok(typeof r.apprenticeSum === 'number' && r.apprenticeSum > 0, '견습(주유) 참고 합계는 별도 양수');
+    const r2 = council.synthesize(base, {}, 'hold');
+    assert.equal(r2.sum, r.sum, '주유 유무와 본 합계 무관(견습 유지)');
   } finally { rm(dir); }
 });
 
@@ -334,7 +345,7 @@ test('단계4-2: 주유·서서 — 데이터 없으면 정보 없음(iq 0.5), �
     const seosu = rows.find((r) => r.advisor === '서서');
     assert.equal(seosu.stance, '관망');
     assert.match(seosu.rationale, /대주주|12월/, '12월 양도세 시즌 근거');
-    assert.equal(seosu.apprentice, true);
+    assert.ok(!seosu.apprentice, '서서 승격 — apprentice 아님');
     // entry 안건 — 사마의 없음(해당 없음)
     assert.ok(!rows.some((r) => r.advisor === '사마의'), 'entry엔 사마의 제외');
   } finally { rm(dir); }

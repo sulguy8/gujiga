@@ -406,7 +406,7 @@ test('편승2: counsel 응답에 voices 없음 — AI 4인 폴백·규칙 3인 �
     assert.ok(r.council, '책사단 실행됨');
     const rowsC = readCouncil(s.dir);
     assert.equal(rowsC.filter((x) => x.source === 'fallback').length, 4, 'AI 4인 폴백(장송 포함)');
-    assert.equal(rowsC.filter((x) => x.source === 'rule' && !x.apprentice).length, 3, '규칙 3인 정상(견습 제외)');
+    assert.equal(rowsC.filter((x) => x.source === 'rule' && !x.apprentice).length, 4, '규칙 3인+서서(승격 2026-12-02) 정상 — 견습 주유 제외');
   } finally { await down(s); }
 });
 

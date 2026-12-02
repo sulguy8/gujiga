@@ -67,7 +67,9 @@ async function boot() {
   seedHyps(dir);
   state.write('watchlist', [{ symbol: '005930', status: 'ready' }], { dataDir: dir });
   const srv = await fakeKis();
-  const opts = { dataDir: dir, keysPath, baseUrls: { mock: srv.url, real: srv.url }, gapMs: 5, fillPollMs: 10, fillPollMax: 30, now: '2026-11-25T09:30:00+09:00', realOrderPolicy: { human: true } };
+  // callTimeoutMs 60초: 전체 스위트 병렬 실행의 CPU 경합에서 로컬 가짜 서버 조회도 10초를 넘길 수 있어
+  // '잔고 조회 실패(no_snapshot)' 오탐이 남 — 테스트 환경 전용 상향(프로덕션 기본 10초는 불변)
+  const opts = { dataDir: dir, keysPath, baseUrls: { mock: srv.url, real: srv.url }, gapMs: 5, fillPollMs: 10, fillPollMax: 30, callTimeoutMs: 60000, now: '2026-11-25T09:30:00+09:00', realOrderPolicy: { human: true } };
   return { dir, srv, opts };
 }
 async function down(s) { await s.srv.close(); rm(s.dir); }

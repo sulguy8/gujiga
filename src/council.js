@@ -173,8 +173,11 @@ function adviseGahu(agenda) {
 
 const RULE_FNS = { '곽가': adviseGwakga, '법정': adviseBeopjeong, '가후': adviseGahu };
 
-// ---------- 견습 3인(지령 017 단계 4 — 주유·사마의·서서: 가중 0·표결 제외·채점은 동일) ----------
-const ADVISORS_APPRENTICE = ['주유', '사마의', '서서'];
+// ---------- 로컬 숫자 책사(지령 017 단계 4 출신 — AI 호출 0회·결정적) ----------
+// 승격(군주 명 2026-12-02): 사마의·서서 정식 책사(종사 x1·표결 참여). 주유만 견습 유지(가중 0·표결 제외).
+// 의견 생성 규칙은 셋 다 동일(아래 advise* 함수) — 다른 건 '표가 세어지느냐'뿐.
+const ADVISORS_APPRENTICE = ['주유'];
+const ADVISORS_PROMOTED = ['사마의', '서서']; // 정식: rank_at_time은 관직 장부(기본 종사 x1)
 
 // 주유 — 테마 순환(숫자): 테마 데이터 공급자 확정 전까지 '정보 없음'
 function adviseJuyu(agenda) {
@@ -408,18 +411,20 @@ async function runCouncil(agendas, opts) {
       }
       rows.push(mkRow(adv, voices.get(`${a.id}|${adv}`) || fallbackVoice('군사 엔진 미연결(폴백)')));
     }
-    // 견습 3인(지령 017 단계 4): 가중 0·표결 제외·채점은 동일(apprentice:true).
-    // 사마의는 hold 전용(entry는 '해당 없음' — 레코드 생략). 승격은 채점 10건 뒤 군주 심사.
-    for (const adv of ADVISORS_APPRENTICE) {
+    // 로컬 숫자 책사: 승격 2인(사마의·서서 — 정식·표결 포함) + 견습(주유 — 가중 0·표결 제외).
+    // 사마의는 hold 전용(entry는 '해당 없음' — 레코드 생략). 주유 승격은 채점 뒤 군주 심사.
+    for (const adv of [...ADVISORS_PROMOTED, ...ADVISORS_APPRENTICE]) {
       if (haveKey.has(`${a.id}|${adv}`)) continue;
-      // 이미 종합(제갈량)까지 끝난 구장부 안건에 견습을 소급 추가하지 않는다(과거 날짜 행 → 즉시 채점 방지)
+      // 이미 종합(제갈량)까지 끝난 구장부 안건에 소급 추가하지 않는다(과거 날짜 행 → 즉시 채점 방지)
       if (haveKey.has(`${a.id}|제갈량`)) continue;
       const v = APPRENTICE_FNS[adv](a);
       if (v === undefined) continue; // 해당 없음
       const row = mkRow(adv, Object.assign({ source: 'rule' }, v));
-      row.apprentice = true;
       row.raw_view = v.raw_view || null;
-      row.rank_at_time = { rank: 'apprentice', weight: 0 };
+      if (ADVISORS_APPRENTICE.includes(adv)) {
+        row.apprentice = true;
+        row.rank_at_time = { rank: 'apprentice', weight: 0 };
+      } // 승격 2인은 mkRow 기본(rankOf — 관직 장부, 기본 종사 x1) 그대로 — 표결 포함
       rows.push(row);
     }
 
@@ -463,5 +468,5 @@ function normalizeStance(stance, agendaType) {
 module.exports = {
   runCouncil, synthesize, computeReliability, readVerdicts, appendLines, verdictsFile,
   readRanks, writeRanks, ranksFile, normalizeStance,
-  ADVISORS_RULE, ADVISORS_AI, ADVISORS_APPRENTICE, STANCES,
+  ADVISORS_RULE, ADVISORS_AI, ADVISORS_APPRENTICE, ADVISORS_PROMOTED, STANCES,
 };
