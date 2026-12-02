@@ -435,11 +435,16 @@ async function runCouncil(agendas, opts) {
     const syn = synthesize(opinions, reliability, a.agenda_type);
     let synRow = null;
     if (!syn.insufficient && !haveKey.has(`${a.id}|제갈량`)) {
+      // AI 전원 폴백이면 종합에 명시(군주 명 2026-12-02): 숫자 책사만의 종합임을 장부·화면에서 바로 알게.
+      // (승격으로 AI 0이어도 유효 4건이 돼 종합이 서는 날이 생겼다 — 그 날의 종합은 성격이 다름을 표시)
+      const aiRows = opinions.filter((o) => ADVISORS_AI.includes(o.advisor));
+      const aiAllFallback = aiRows.length > 0 && aiRows.every((o) => o.source === 'fallback');
       synRow = mkRow('제갈량', {
         stance: syn.stance, confidence: Math.max(1, Math.min(5, Math.round(syn.confidence || 1))),
-        rationale: `신뢰도 합산 ${syn.sum >= 0 ? '+' : ''}${syn.sum}(${STANCES.map((s) => `${s} ${syn.counts[s] || 0}`).join(' · ')} — 임계 ±${SYNTH_THRESHOLD}, ${syn.bucket === 'direction' ? '방향' : '타이밍'} 신뢰도)`,
+        rationale: `${aiAllFallback ? 'AI 책사 응답 없음 — 숫자 책사만의 종합. ' : ''}신뢰도 합산 ${syn.sum >= 0 ? '+' : ''}${syn.sum}(${STANCES.map((s) => `${s} ${syn.counts[s] || 0}`).join(' · ')} — 임계 ±${SYNTH_THRESHOLD}, ${syn.bucket === 'direction' ? '방향' : '타이밍'} 신뢰도)`,
         source: 'synthesis', disagreement: syn.disagreement,
       });
+      if (aiAllFallback) synRow.ai_all_fallback = true; // 장부 필드 — 화면·주간 보고가 조건 없이 걸러 쓰게
       synRow.apprentice_sum = syn.apprenticeSum != null ? syn.apprenticeSum : null; // 견습 참고 합계 — 장부 보존(화면·보고용)
       rows.push(synRow);
     }

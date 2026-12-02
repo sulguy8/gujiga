@@ -64,6 +64,8 @@ test('시나리오1: 안건 1건 → 의견 7건+synthesis 1건, 전부 형식 O
     assert.deepEqual(seosuRow.rank_at_time, { rank: 'jongsa', weight: 1 }, '서서 종사 x1');
     const juyuRow = rows.find((r) => r.advisor === '주유');
     assert.equal(juyuRow.apprentice, true, '주유만 견습 유지');
+    const synRow = rows.find((r) => r.advisor === '제갈량');
+    assert.ok(!/AI 책사 응답 없음/.test(synRow.rationale) && !synRow.ai_all_fallback, 'AI 정상인 날엔 폴백 표시 없음(대조군)');
     for (const r of rows) {
       assert.ok(['출병', '관망', '반대', '회군'].includes(r.stance), '입장 4종');
       assert.ok(Number.isInteger(r.confidence) && r.confidence >= 1 && r.confidence <= 5, '확신 1~5');
@@ -238,6 +240,10 @@ test('경계2: AI 전원 폴백이어도 유효 4건(규칙 3+서서 승격) →
     const rows = readVerdicts(dir);
     assert.equal(rows.filter((r) => r.advisor === '제갈량').length, 1, 'synthesis 기록');
     assert.equal(rows.length, 10, '정식 8(폴백 포함)+견습 1(주유)+제갈량 1');
+    // AI 전원 폴백 표시(군주 명 2026-12-02): 숫자 책사만의 종합임을 근거·장부 필드로 명시
+    const syn = rows.find((r) => r.advisor === '제갈량');
+    assert.match(syn.rationale, /^AI 책사 응답 없음 — 숫자 책사만의 종합\. /, '종합 근거 머리에 표시');
+    assert.equal(syn.ai_all_fallback, true, '장부 필드 ai_all_fallback');
     // '유효 <4 → 불충분' 로직 자체는 synthesize 직접 검증으로 유지
     const mk = (advisor, stance) => ({ advisor, stance, confidence: 2, source: 'rule', rank_at_time: { rank: 'jongsa', weight: 1 } });
     const few = council.synthesize([mk('곽가', '관망'), mk('법정', '관망'), mk('가후', '관망')], {}, 'entry');
