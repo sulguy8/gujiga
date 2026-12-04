@@ -97,6 +97,23 @@ function runScout(opts) {
     return { ran: true, fail: true, streak };
   }
 
+  // KODEX 200 근접 알림(지령 023 / spec_scout 7절, 12/2 군주 상책):
+  // 현재가가 그날 가격대 상단(20일선 +1%)의 +2% 이내로 '처음' 들어오면 [액션 필요] 1회 — 하루 1회.
+  const band = state.read('kodex_band', opts);
+  if (band && band.high != null) {
+    const already = readLog(dataDir).some((r) => r.type === 'report' && r.condition === 'kodex_proximity' && r.date === date);
+    if (!already) {
+      try {
+        const kPrice = opts.providers.quote('069500').price;
+        if (kPrice != null && kPrice <= band.high * 1.02) {
+          const r = { symbol: '069500', condition: 'kodex_proximity', price: kPrice, line: band.high };
+          reports.push(r);
+          met.push('069500:kodex_proximity');
+        }
+      } catch (e) { /* KODEX 시세 실패 — 이 조건만 건너뜀 */ }
+    }
+  }
+
   // 새로 충족된 조건만 보고(연속 충족 중복 억제)
   for (const r of reports) {
     append(dataDir, Object.assign({ type: 'report', date, created_at: nowIso }, r), opts);
@@ -108,17 +125,50 @@ function runScout(opts) {
   // — runScout 자체는 동기 유지(기존 호출부 보존). 같은 성이 두 조건(성벽+깃발)으로 보고돼도 1회만.
   const seen = new Set();
   const miniTargets = [];
+  const wlAll = state.read('watchlist', opts) || [];
+  const tracker = state.read('entry_met_tracker', opts) || {};
+  // 충족 경과 거래일(그림자 군의와 같은 규칙 — 충족일·오늘 제외, 군사 검토 2026-12-04)
+  const tradingDaysSince = (from) => {
+    let d = new Date(`${from}T00:00:00`);
+    const end = new Date(`${date}T00:00:00`);
+    let n = 0;
+    let guard = 0;
+    while (guard++ < 60) {
+      d = new Date(d.getTime() + 864e5);
+      if (d >= end) break;
+      const ds = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+      if (calendar.isTradingDay(ds, opts)) n++;
+    }
+    return n;
+  };
   for (const r of reports) {
     if (seen.has(r.symbol)) continue;
     seen.add(r.symbol);
-    const p = positions.find((x) => x.symbol === r.symbol) || {};
-    // 기한 D-일수는 여기서 산출(positions엔 deadline 날짜 문자열만 있음).
-    // 최고 평가익 50% 반납(maxDrawbackPct)은 최고가 추적 데이터가 아직 없어 미연결 — 값이 주어지면만 판정.
-    const pos = Object.assign({}, p);
-    if (p.deadline && /^\d{4}-\d{2}-\d{2}$/.test(p.deadline)) {
-      pos.deadlineDdays = Math.round((new Date(`${p.deadline}T00:00:00`) - new Date(`${date}T00:00:00`)) / 864e5);
+    const p = positions.find((x) => x.symbol === r.symbol);
+    if (p) {
+      // 기한 D-일수는 여기서 산출(positions엔 deadline 날짜 문자열만 있음).
+      // 최고 평가익 50% 반납(maxDrawbackPct)은 최고가 추적 데이터가 아직 없어 미연결 — 값이 주어지면만 판정.
+      const pos = Object.assign({}, p);
+      if (p.deadline && /^\d{4}-\d{2}-\d{2}$/.test(p.deadline)) {
+        pos.deadlineDdays = Math.round((new Date(`${p.deadline}T00:00:00`) - new Date(`${date}T00:00:00`)) / 864e5);
+      }
+      miniTargets.push({ symbol: r.symbol, kind: 'position', position: pos, hypothesis_ids: p.hypothesis_ids || [], price: r.price });
+    } else {
+      // 미보유 보고 성(KODEX 근접 등 — 지령 023 / spec_scout 6절 장료): entry 대상으로.
+      // 충족 추적(entry_met_tracker)이 있으면 waiting을 공급해 장료가 판정한다.
+      const w = wlAll.find((x) => x.symbol === r.symbol) || {};
+      const t = tracker[r.symbol];
+      const waiting = (t && w.entry_high != null) ? {
+        metDays: tradingDaysSince(t.first_date),
+        overUpperPct: Math.round(((r.price / w.entry_high) - 1) * 1000) / 10,
+        price: r.price,
+      } : undefined;
+      miniTargets.push({
+        symbol: r.symbol, kind: 'watch', hypothesis_ids: w.hypothesis_ids || [],
+        entry_low: w.entry_low != null ? w.entry_low : null, entry_high: w.entry_high != null ? w.entry_high : null,
+        waiting, price: r.price,
+      });
     }
-    miniTargets.push({ symbol: r.symbol, kind: 'position', position: pos, hypothesis_ids: p.hypothesis_ids || [], price: r.price });
   }
 
   append(dataDir, { type: 'tick', date, fail: false, fail_streak: 0, met, created_at: nowIso }, opts);
