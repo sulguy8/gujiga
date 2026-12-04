@@ -176,8 +176,9 @@ const RULE_FNS = { '곽가': adviseGwakga, '법정': adviseBeopjeong, '가후': 
 // ---------- 로컬 숫자 책사(지령 017 단계 4 출신 — AI 호출 0회·결정적) ----------
 // 승격(군주 명 2026-12-02): 사마의·서서 정식 책사(종사 x1·표결 참여). 주유만 견습 유지(가중 0·표결 제외).
 // 의견 생성 규칙은 셋 다 동일(아래 advise* 함수) — 다른 건 '표가 세어지느냐'뿐.
-const ADVISORS_APPRENTICE = ['주유'];
-const ADVISORS_PROMOTED = ['사마의', '서서']; // 정식: rank_at_time은 관직 장부(기본 종사 x1)
+// 지령 023(군주 결정 12/2~12/4): 장료·허유 정식(종사 x1), 여몽 견습 — 관직 정식 11인.
+const ADVISORS_APPRENTICE = ['주유', '여몽'];
+const ADVISORS_PROMOTED = ['사마의', '서서', '장료', '허유']; // 정식: rank_at_time은 관직 장부(기본 종사 x1)
 
 // 주유 — 테마 순환(숫자): 테마 데이터 공급자 확정 전까지 '정보 없음'
 function adviseJuyu(agenda) {
@@ -239,7 +240,85 @@ function adviseSeosu(agenda) {
   return { stance: '관망', confidence: 2, rationale: '뚜렷한 물량 부담 없음' };
 }
 
-const APPRENTICE_FNS = { '주유': adviseJuyu, '사마의': adviseSamaui, '서서': adviseSeosu };
+// 장료 — 선발대 전담(entry 전용, 지령 023): 출병 조건 충족 성이 ① 충족 후 3거래일 넘게
+// 길목(가격대) 미진입 또는 ② 현재가가 가격대 상단 +5% 이상 달아남 → '출병(선발대)' 확신 3(둘 다 4).
+// 선발대 = 최소 단위 1주·현재가 근처 지정가·성벽 진입가 -4%(종가)·깃발 진입가 +8%(선발대 전용).
+// 충족 추적 데이터(inputs.waiting)가 없는 안건은 '해당 없음'(레코드 생략 — 사마의 선례).
+function adviseJangryo(agenda) {
+  if (agenda.agenda_type !== 'entry') return undefined;
+  const w = agenda.inputs && agenda.inputs.waiting;
+  if (!w) return undefined; // 충족 경과 추적 없음 — 해당 없음
+  const late = typeof w.metDays === 'number' && w.metDays > 3;       // ① 3거래일 '넘게' 미진입
+  const ranAway = typeof w.overUpperPct === 'number' && w.overUpperPct >= 5; // ② 상단 +5% 이상
+  if (late || ranAway) {
+    const conf = late && ranAway ? 4 : 3;
+    const why = [late ? `충족 후 ${w.metDays}거래일 길목 미진입` : null, ranAway ? `상단 +${w.overUpperPct}% 이탈` : null]
+      .filter(Boolean).join(' · ');
+    const voice = {
+      stance: '출병', confidence: conf,
+      rationale: `선발대 — ${why}. 최소 1주·현재가 근처 지정가·성벽 -4%(종가)·깃발 +8%(선발대 전용)`,
+      vanguard: true,
+    };
+    if (typeof w.price === 'number' && Number.isFinite(w.price)) {
+      voice.vanguardSpec = {
+        qty: 1, price: w.price,
+        stop: Math.round(w.price * 0.96),  // 성벽 = 진입가 -4%(종가 판정)
+        flag: Math.round(w.price * 1.08),  // 깃발 = 진입가 +8%(선발대 전용 — 기존 성의 깃발 미사용)
+      };
+    }
+    return voice;
+  }
+  return { stance: '관망', confidence: 2, rationale: `선발대 사유 없음(경과 ${w.metDays != null ? w.metDays : '?'}일 · 상단 대비 ${w.overUpperPct != null ? w.overUpperPct : '?'}%)` };
+}
+
+// 허유 — 기다림의 비용 감시(entry 전용, 지령 023): 충족 경과 n거래일과 그 사이
+// 대상·KODEX 수익률로 '기다림 비용' 판정. n≥5 또는 대상 +5% → 출병 4 / n 2~4 → 출병 2 / 그 밖 관망.
+function adviseHeoyu(agenda) {
+  if (agenda.agenda_type !== 'entry') return undefined;
+  const w = agenda.inputs && agenda.inputs.waiting;
+  if (!w) return undefined; // 해당 없음
+  const n = typeof w.metDays === 'number' ? w.metDays : 0;
+  const tgt = typeof w.targetReturnPct === 'number' ? w.targetReturnPct : 0;
+  const kdx = typeof w.kodexReturnPct === 'number' ? w.kodexReturnPct : 0;
+  const cost = `기다림 비용: ${n}일, 대상 ${tgt >= 0 ? '+' : ''}${tgt}%, 지수 ${kdx >= 0 ? '+' : ''}${kdx}%`;
+  if (n >= 5 || tgt >= 5) return { stance: '출병', confidence: 4, rationale: `${cost} — 기다림이 수익을 갉아먹는 중` };
+  if (n >= 2 && n <= 4) return { stance: '출병', confidence: 2, rationale: `${cost} — 길목 대기 장기화 조짐` };
+  return { stance: '관망', confidence: 2, rationale: `${cost} — 아직 기다릴 만함` };
+}
+
+// 여몽 — 추세 추종(견습 가중 0, entry 전용, 지령 023): 눌림을 기다리지 않는 시각.
+// 종가 20일선 돌파 유지 + 20일 신고가, 또는 외국인 3일 연속 순매수 + 거래량 1.5배 → 출병.
+function adviseYeomong(agenda) {
+  if (agenda.agenda_type !== 'entry') return undefined;
+  const t = agenda.inputs && agenda.inputs.trend;
+  if (!t) return undefined; // 해당 없음(추세 데이터 미공급)
+  if (typeof t.close === 'number' && typeof t.ma20 === 'number' && t.close < t.ma20) {
+    return { stance: '관망', confidence: 2, rationale: '20일선 아래 — 추세 아님' };
+  }
+  const pathA = t.breakoutHold === true && t.high20 === true;
+  const pathB = typeof t.foreignStreak === 'number' && t.foreignStreak >= 3
+    && typeof t.volumeMult === 'number' && t.volumeMult >= 1.5;
+  if (pathA || pathB) {
+    return {
+      stance: '출병', confidence: 3,
+      rationale: pathA ? '20일선 돌파 유지 + 20일 신고가 — 추세 진행' : `외국인 ${t.foreignStreak}일 연속 + 거래량 ${t.volumeMult}배 — 수급 추세`,
+    };
+  }
+  return { stance: '관망', confidence: 2, rationale: '추세 조건 미충족(돌파 유지·신고가·수급 모두 부족)' };
+}
+
+const APPRENTICE_FNS = {
+  '주유': adviseJuyu, '사마의': adviseSamaui, '서서': adviseSeosu,
+  '장료': adviseJangryo, '허유': adviseHeoyu, '여몽': adviseYeomong,
+};
+
+// 선발대 출사표 포함 판정(지령 023): 장료가 선발대를 외치고 제갈량 종합이 -3 이하가 아니면
+// 군의 계책에 선발대 출사표를 반드시 포함한다(채택은 군주). 종합 생략(insufficient)도 포함.
+function vanguardRequired(jangryoRow, syn) {
+  if (!jangryoRow || jangryoRow.stance !== '출병' || jangryoRow.vanguard !== true) return false;
+  if (syn && syn.insufficient !== true && typeof syn.sum === 'number' && syn.sum <= -SYNTH_THRESHOLD) return false;
+  return true;
+}
 
 // ---------- AI 4인 — 묶음 호출·형식 검증·폴백 ----------
 function fallbackVoice(reason) {
@@ -421,6 +500,10 @@ async function runCouncil(agendas, opts) {
       if (v === undefined) continue; // 해당 없음
       const row = mkRow(adv, Object.assign({ source: 'rule' }, v));
       row.raw_view = v.raw_view || null;
+      if (v.vanguard === true) { // 장료 선발대(지령 023) — 장부에 스펙까지 보존
+        row.vanguard = true;
+        row.vanguard_spec = v.vanguardSpec || null;
+      }
       if (ADVISORS_APPRENTICE.includes(adv)) {
         row.apprentice = true;
         row.rank_at_time = { rank: 'apprentice', weight: 0 };
@@ -451,6 +534,10 @@ async function runCouncil(agendas, opts) {
     appendLines(rows, opts);
     for (const r of rows) haveKey.add(`${r.agenda_id}|${r.advisor}`);
 
+    // 선발대 출사표 포함 판정(지령 023): 장료 선발대 + 종합 -3 이하 아님 → 계책에 필수 포함
+    const jangryoRow = opinions.find((r) => r.advisor === '장료') || null;
+    const vgRequired = vanguardRequired(jangryoRow, syn);
+
     results.push({
       agenda_id: a.id, written: rows.length,
       // 완전 멱등 재실행이면 이번에 쓴 행이 없어도 기존 제갈량 행을 실어준다(호출자 오해 방지)
@@ -458,6 +545,9 @@ async function runCouncil(agendas, opts) {
       gahu: opinions.find((r) => r.advisor === '가후') || null, // 항상 별도 표시(REQ-032)
       insufficient: syn.insufficient === true,
       apprenticeSum: syn.apprenticeSum != null ? syn.apprenticeSum : null, // 견습 참고 합계(표결 미반영)
+      vanguard: jangryoRow && jangryoRow.vanguard === true
+        ? { required: vgRequired, spec: jangryoRow.vanguard_spec || null, confidence: jangryoRow.confidence }
+        : null, // 장료 선발대 아닐 땐 null
     });
   }
   return { results };
@@ -472,6 +562,6 @@ function normalizeStance(stance, agendaType) {
 
 module.exports = {
   runCouncil, synthesize, computeReliability, readVerdicts, appendLines, verdictsFile,
-  readRanks, writeRanks, ranksFile, normalizeStance,
+  readRanks, writeRanks, ranksFile, normalizeStance, vanguardRequired,
   ADVISORS_RULE, ADVISORS_AI, ADVISORS_APPRENTICE, ADVISORS_PROMOTED, STANCES,
 };

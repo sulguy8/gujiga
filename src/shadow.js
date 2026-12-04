@@ -35,6 +35,7 @@ const gunshi = require('./gunshi');
 const market = require('./market');
 const notify = require('./notify');
 const benchmark = require('./benchmark');
+const kodexBand = require('./kodex_band');
 const retreat = require('./retreat');
 const backup = require('./backup');
 const nation = require('./nation');
@@ -418,6 +419,79 @@ async function buildCouncilAgendas(date, opts) {
     });
     entries++;
   }
+
+  // --- 충족 추적·선발대 안건(지령 023 — 장료·허유 입력) ---
+  // '출병 조건 충족'은 가격대 밴드 ±3% 진입(기존 entry 안건 조건)으로 근사해 첫 충족일·기준가·
+  // KODEX 기준가를 기록한다(근사임 — 군주 확인 항목, 보고 명기). 추적 중인 성이
+  // ① 충족 후 3거래일 넘게 미진입이거나 ② 상단 +5% 이상 달아나면, 밴드 밖이어도
+  // 선발대 검토용 entry 안건을 1건까지 추가한다(장료·허유가 waiting으로 판정).
+  {
+    const tracker = state.read('entry_met_tracker', opts) || {};
+    const benchState = state.read('benchmark_state', opts) || {};
+    const kodexNow = benchState.lastClose != null ? benchState.lastClose : null;
+    let trackerDirty = false;
+    const fmtD = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    const tradingDaysSince = (from) => {
+      let d = new Date(`${from}T00:00:00`);
+      const end = new Date(`${date}T00:00:00`);
+      let n = 0;
+      let guard = 0;
+      while (d < end && guard++ < 60) {
+        d = new Date(d.getTime() + 864e5);
+        if (calendar.isTradingDay(fmtD(d), opts)) n++;
+      }
+      return n;
+    };
+    const watchAll = (state.read('watchlist', opts) || []).filter((w) => w.status !== 'excluded' && w.entry_low != null && w.entry_high != null);
+    const waitingFor = (w, price) => {
+      const t = tracker[w.symbol];
+      if (!t) return undefined;
+      return {
+        metDays: tradingDaysSince(t.first_date),
+        overUpperPct: Math.round(((price / w.entry_high) - 1) * 1000) / 10,
+        targetReturnPct: t.base_price ? Math.round(((price / t.base_price) - 1) * 1000) / 10 : 0,
+        kodexReturnPct: (t.kodex_base && kodexNow) ? Math.round(((kodexNow / t.kodex_base) - 1) * 1000) / 10 : 0,
+        price,
+      };
+    };
+
+    // 1) 추적 시작·기존 entry 안건에 waiting 주입
+    for (const w of watchAll) {
+      const price = quoteOf(w.symbol);
+      if (price == null) continue;
+      const inBand3 = price >= w.entry_low * 0.97 && price <= w.entry_high * 1.03;
+      if (inBand3 && !tracker[w.symbol]) {
+        tracker[w.symbol] = { first_date: date, base_price: price, kodex_base: kodexNow };
+        trackerDirty = true;
+      }
+      const ag = agendas.find((a) => a.agenda_type === 'entry' && a.ticker === w.symbol);
+      if (ag) {
+        const wait = waitingFor(w, price);
+        if (wait) ag.inputs.waiting = wait;
+      }
+    }
+
+    // 2) 선발대 검토 안건(밴드 밖 — 최대 1건): 장료 사유(3거래일 초과 미진입 또는 상단 +5%)
+    let vanguardAdded = 0;
+    for (const w of watchAll) {
+      if (vanguardAdded >= 1) break;
+      if (agendas.some((a) => a.agenda_type === 'entry' && a.ticker === w.symbol)) continue;
+      const price = quoteOf(w.symbol);
+      if (price == null) continue;
+      const wait = waitingFor(w, price);
+      if (!wait) continue;
+      if (wait.metDays > 3 || wait.overUpperPct >= 5) {
+        agendas.push({
+          id: `AG-${date}-${w.symbol}-entry`, date, ticker: w.symbol, name: w.name || null,
+          agenda_type: 'entry',
+          inputs: { captiveToday, bars: await getBars(w.symbol), waiting: wait },
+        });
+        vanguardAdded++;
+      }
+    }
+    if (trackerDirty) state.write('entry_met_tracker', tracker, opts);
+  }
+
   // 종목별 수급 주입(지령 017 단계 2): 법정 완전 판정용 — 외국인·기관 연속 순매수(+)/순매도(-) 일수.
   // 공급자 없거나 조회 실패면 필드 미주입(법정은 기존 '제한 판정' iq 0.75 유지).
   if (opts.providers && typeof opts.providers.stockInvestor === 'function') {
@@ -631,6 +705,14 @@ async function runOnce(opts) {
         } catch (e) {
           logJob('note', 'benchmark_0830', date, opts, { note: `기준선 적립 생략: ${e.message}` });
         }
+      }
+      // KODEX 가격대 일일 재계산(지령 023 / 12-2 군주 상책): 20일선 ±1% — watchlist(069500) 갱신.
+      // 종가 20개 미만이면 확인만(skip 사유 기록).
+      try {
+        const kb = kodexBand.recalc(opts);
+        logJob('note', 'kodex_band', date, opts, kb);
+      } catch (e) {
+        logJob('note', 'kodex_band', date, opts, { note: `재계산 생략: ${e.message}` });
       }
       // 입금 감지: 직전 스냅샷 대비 총평가 변동 중 손익(captive)으로 설명되지 않는 부분 —
       // 감지만 하고 군주 확인 대기로 기록(자동 recordFlow 금지 — 출사표 002 지시 1)

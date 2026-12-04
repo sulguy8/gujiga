@@ -16,6 +16,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 
 const market = require('./market');
+const proximity = require('./proximity');
 const judge = require('./judge');
 const strategist = require('./strategist');
 const state = require('./state');
@@ -177,12 +178,43 @@ async function morningCouncil(opts) {
     });
   }
 
-  return { report, reportFile, snapshotFile, judgment: j, counselUsed, collected, council: councilResult };
+  // 선발대 출사표 포함(지령 023): 장료 선발대 + 제갈량 종합이 -3 이하가 아니면 계책에 반드시 포함(채택은 군주)
+  let finalReport = report;
+  if (councilResult) {
+    const vg = [];
+    for (const r of councilResult.results) {
+      if (r.vanguard && r.vanguard.required) {
+        const a = agendas.find((x) => x.id === r.agenda_id) || {};
+        const sp = r.vanguard.spec || {};
+        vg.push(`선발대 출사표(장료): ${a.name || a.ticker || r.agenda_id} 1주 지정가 ${sp.price != null ? sp.price : '현재가 근처'} · 성벽 ${sp.stop != null ? sp.stop : '진입가 -4%(종가)'} · 깃발 ${sp.flag != null ? sp.flag : '진입가 +8%(선발대 전용)'} - 채택은 군주`);
+      }
+    }
+    if (vg.length > 0) {
+      finalReport = report + '\n' + vg.join('\n');
+      fs.writeFileSync(reportFile, finalReport + '\n', 'utf8');
+    }
+  }
+
+  return { report: finalReport, reportFile, snapshotFile, judgment: j, counselUsed, collected, council: councilResult };
 }
 
 // ---------- 출사표 초안(REQ-017): 근거·숫자 검증 포함 ----------
 // data: { watch: {symbol, entry_low, entry_high, stop_price, target_price, deadline, troops}, signal_on }
 async function draftFromSignal(data, strategistOpts) {
+  // 근접 출사표 규칙(지령 023): 모든 성의 '정규' 출사표는 현재가(없으면 전일 종가)가
+  // 가격대 상단 +2% 이내일 때만. 멀면 출사표를 내지 않고 '대기 — 상단까지 -x%' 기록.
+  // 선발대(vanguard)는 예외(가격대 밖 진입이 목적). 현재가·전일 종가가 모두 없으면
+  // 판단 불가 — 종전대로 진행(운영 경로는 가격을 공급한다).
+  if (data && data.watch && data.vanguard !== true) {
+    const w = data.watch;
+    if ((w.price != null || w.prevClose != null) && w.entry_high != null) {
+      const prox = proximity.checkEntryProximity({ price: w.price, prevClose: w.prevClose, entryHigh: w.entry_high });
+      if (!prox.ok) {
+        logGunshi('proximity_wait', 'draft', { symbol: w.symbol, gapPct: prox.gapPct, message: prox.message }, strategistOpts);
+        return { saved: false, waiting: true, message: prox.message, gapPct: prox.gapPct };
+      }
+    }
+  }
   const res = strategist.call('draft', { data }, strategistOpts);
   if (!res.ok || !res.saved) {
     logGunshi('draft_rejected', 'draft', { reason: res.reason || 'llm_failed' }, strategistOpts);

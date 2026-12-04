@@ -97,6 +97,23 @@ function runScout(opts) {
     return { ran: true, fail: true, streak };
   }
 
+  // KODEX 200 근접 알림(지령 023 / spec_scout 7절, 12/2 군주 상책):
+  // 현재가가 그날 가격대 상단(20일선 +1%)의 +2% 이내로 '처음' 들어오면 [액션 필요] 1회 — 하루 1회.
+  const band = state.read('kodex_band', opts);
+  if (band && band.high != null) {
+    const already = readLog(dataDir).some((r) => r.type === 'report' && r.condition === 'kodex_proximity' && r.date === date);
+    if (!already) {
+      try {
+        const kPrice = opts.providers.quote('069500').price;
+        if (kPrice != null && kPrice <= band.high * 1.02) {
+          const r = { symbol: '069500', condition: 'kodex_proximity', price: kPrice, line: band.high };
+          reports.push(r);
+          met.push('069500:kodex_proximity');
+        }
+      } catch (e) { /* KODEX 시세 실패 — 이 조건만 건너뜀 */ }
+    }
+  }
+
   // 새로 충족된 조건만 보고(연속 충족 중복 억제)
   for (const r of reports) {
     append(dataDir, Object.assign({ type: 'report', date, created_at: nowIso }, r), opts);
