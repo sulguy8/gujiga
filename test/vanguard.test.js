@@ -91,6 +91,10 @@ test('장료: ①3거래일 초과 미진입 또는 ②상단 +5% 이탈 → 출
     await council.runCouncil([mk({ metDays: 1, overUpperPct: 1, price: 78100 }, 'AG-J4')], { dataDir: dir, aiCall: aiOk });
     row = readVerdicts(dir).find((r) => r.agenda_id === 'AG-J4' && r.advisor === '장료');
     assert.equal(row.stance, '관망');
+    // 밴드 안(상단 아래)이면 경과 4일이라도 관망 — 정규 출사표 대상(군사 검토 12/4)
+    await council.runCouncil([mk({ metDays: 4, overUpperPct: -1, price: 71000 }, 'AG-J5')], { dataDir: dir, aiCall: aiOk });
+    row = readVerdicts(dir).find((r) => r.agenda_id === 'AG-J5' && r.advisor === '장료');
+    assert.equal(row.stance, '관망', '밴드 안 4일 대기는 선발대 아님');
   } finally {
     rm(dir);
   }
@@ -195,6 +199,30 @@ test('약식 회의: 장료 — 상단 +5% 이상 또는 3거래일 미진입이
   assert.equal(r3.votes['장료'], '관망');
   const r4 = scoutCouncil.judgeMini(base, { bars, price: 71000 });
   assert.ok(!('장료' in r4.votes), 'waiting 없으면 장료 생략');
+  const r5 = scoutCouncil.judgeMini(Object.assign({}, base, { waiting: { metDays: 4, overUpperPct: -1 } }), { bars, price: 71000 });
+  assert.equal(r5.votes['장료'], '관망', '밴드 안 4일 대기는 선발대 아님(군사 검토 12/4)');
+});
+
+// ===== 척후: 미보유 보고 성은 entry 대상(watch)으로 — 장료 waiting 공급(군사 검토 12/4) =====
+test('척후: KODEX 근접 보고가 miniTargets에 watch kind + waiting으로 들어간다', () => {
+  const dir = makeTmpDir();
+  try {
+    const opts = { dataDir: dir, now: new Date('2026-12-04T10:00:00+09:00') };
+    state.write('positions', [], opts);
+    state.write('watchlist', [{ symbol: '069500', name: 'KODEX 200', status: 'ready', entry_low: 79045, entry_high: 80635 }], opts);
+    state.write('kodex_band', { date: '2026-12-04', ma20: 79839, low: 79045, high: 80635 }, opts);
+    state.write('entry_met_tracker', { '069500': { first_date: '2026-12-01', base_price: 80000, kodex_base: 80000 } }, opts);
+    const r = scout.runScout(Object.assign({}, opts, { providers: { quote: () => ({ price: 81000 }) } }));
+    assert.equal(r.ran, true);
+    const t = (r.miniTargets || []).find((x) => x.symbol === '069500');
+    assert.ok(t, 'KODEX miniTarget 존재');
+    assert.notEqual(t.kind, 'position', '미보유 성은 position 아님');
+    assert.ok(t.waiting, 'waiting 공급');
+    assert.equal(t.waiting.metDays, 2, '12/1 충족 → 12/2·12/3 두 거래일(충족일·오늘 제외)');
+    assert.ok(t.waiting.overUpperPct > 0);
+  } finally {
+    rm(dir);
+  }
 });
 
 // ===== 근접 출사표 규칙: 상단 +2% 이내만 =====

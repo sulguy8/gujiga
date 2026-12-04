@@ -248,7 +248,10 @@ function adviseJangryo(agenda) {
   if (agenda.agenda_type !== 'entry') return undefined;
   const w = agenda.inputs && agenda.inputs.waiting;
   if (!w) return undefined; // 충족 경과 추적 없음 — 해당 없음
-  const late = typeof w.metDays === 'number' && w.metDays > 3;       // ① 3거래일 '넘게' 미진입
+  // ① 3거래일 '넘게' 미진입 — '미진입'은 현재가가 상단 위(overUpperPct > 0)일 때만.
+  //    밴드 안이면 정규 출사표 대상이지 선발대가 아니다(군사 검토 2026-12-04).
+  const notEntered = typeof w.overUpperPct === 'number' && w.overUpperPct > 0;
+  const late = typeof w.metDays === 'number' && w.metDays > 3 && notEntered;
   const ranAway = typeof w.overUpperPct === 'number' && w.overUpperPct >= 5; // ② 상단 +5% 이상
   if (late || ranAway) {
     const conf = late && ranAway ? 4 : 3;

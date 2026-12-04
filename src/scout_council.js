@@ -86,7 +86,8 @@ function judgeMini(target, data) {
   // 충족 3거래일 넘게 미진입이면 '선발대'. 충족 추적(waiting) 없는 성은 생략.
   if (target.kind !== 'position' && target.waiting) {
     const w = target.waiting;
-    const late = typeof w.metDays === 'number' && w.metDays > 3;
+    const notEntered = typeof w.overUpperPct === 'number' && w.overUpperPct > 0; // 밴드 안이면 정규 출사표 대상(군사 검토 12/4)
+    const late = typeof w.metDays === 'number' && w.metDays > 3 && notEntered;
     const ranAway = typeof w.overUpperPct === 'number' && w.overUpperPct >= 5;
     votes['장료'] = (late || ranAway) ? '선발대' : '관망';
   }

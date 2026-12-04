@@ -430,19 +430,27 @@ async function buildCouncilAgendas(date, opts) {
     const benchState = state.read('benchmark_state', opts) || {};
     const kodexNow = benchState.lastClose != null ? benchState.lastClose : null;
     let trackerDirty = false;
+    // 보유(매수 완료) 성 제외(군사 검토 2026-12-04): 이미 보유한 성에 '선발대 추가 매수'가
+    // 매일 실리는 오발 방지 — 추적도 삭제한다(재충족 시 새로 시작).
+    const openSymbols = new Set(((state.read('positions', opts) || []).filter((p) => p.status === 'open')).map((p) => p.symbol));
+    for (const sym of Object.keys(tracker)) {
+      if (openSymbols.has(sym)) { delete tracker[sym]; trackerDirty = true; }
+    }
     const fmtD = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
     const tradingDaysSince = (from) => {
+      // 충족일(from)과 오늘(장 전 아침 군의)은 제외 — 그 사이의 거래일만 센다(군사 검토 2026-12-04).
       let d = new Date(`${from}T00:00:00`);
       const end = new Date(`${date}T00:00:00`);
       let n = 0;
       let guard = 0;
-      while (d < end && guard++ < 60) {
+      while (guard++ < 60) {
         d = new Date(d.getTime() + 864e5);
+        if (d >= end) break;
         if (calendar.isTradingDay(fmtD(d), opts)) n++;
       }
       return n;
     };
-    const watchAll = (state.read('watchlist', opts) || []).filter((w) => w.status !== 'excluded' && w.entry_low != null && w.entry_high != null);
+    const watchAll = (state.read('watchlist', opts) || []).filter((w) => w.status !== 'excluded' && w.entry_low != null && w.entry_high != null && !openSymbols.has(w.symbol));
     const waitingFor = (w, price) => {
       const t = tracker[w.symbol];
       if (!t) return undefined;
@@ -480,7 +488,7 @@ async function buildCouncilAgendas(date, opts) {
       if (price == null) continue;
       const wait = waitingFor(w, price);
       if (!wait) continue;
-      if (wait.metDays > 3 || wait.overUpperPct >= 5) {
+      if ((wait.metDays > 3 && wait.overUpperPct > 0) || wait.overUpperPct >= 5) {
         agendas.push({
           id: `AG-${date}-${w.symbol}-entry`, date, ticker: w.symbol, name: w.name || null,
           agenda_type: 'entry',
