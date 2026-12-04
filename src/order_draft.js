@@ -59,6 +59,10 @@ function buildRow(ai, now, createdBy) {
     created_by: createdBy,
     rationale: typeof ai.rationale === 'string' ? ai.rationale : null,
     hypothesis_ids: Array.isArray(ai.hypothesis_ids) ? ai.hypothesis_ids : null,
+    // 수습 규칙 근거 표시(지령 024 규칙 1 — 군사 검토 12/4): 초안 경로에서 표시가 유실되면
+    // 관문 probation_rule 차단이 공회전한다. 단순 보존 — 강제 불변식과 무관.
+    vanguard: ai.vanguard === true ? true : undefined,
+    rule_basis: Array.isArray(ai.rule_basis) ? ai.rule_basis : undefined,
     breach_date: ai.breach_date || null,
     created_at: now,
   };

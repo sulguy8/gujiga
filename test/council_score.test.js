@@ -308,8 +308,11 @@ test('지령017-3b: 실력 신뢰도 — 축소 적중률 (적중+5)/(채점+10)
     seedScored(dir, '곽가', 'hhhhhm'); // 타이밍 6건 5적중(horizon 미기재=5)
     council.appendLines([{ type: 'score', verdict_id: 'CV-R-곽가-0', horizon: 20, score_result: 'miss', rel_return: -1, scored_at: '2026-10-20' }], { dataDir: dir });
     const rel = council.computeReliability({ dataDir: dir });
-    assert.equal(rel['곽가'].timing.rel, Math.round(((5 + 5) / (6 + 10)) * 1000) / 1000, '타이밍 (5+5)/(6+10)');
-    assert.equal(rel['곽가'].direction.rel, Math.round(((0 + 5) / (1 + 10)) * 1000) / 1000, '방향 (0+5)/(1+10)');
+    // 지령 024 규칙 4: 채점 20건 미만은 rel 0.5 고정 — 축소 적중률은 rel_shrunk로 기록만
+    assert.equal(rel['곽가'].timing.rel, 0.5, '6건(<20) → 50% 고정');
+    assert.equal(rel['곽가'].timing.rel_shrunk, Math.round(((5 + 5) / (6 + 10)) * 1000) / 1000, '타이밍 축소식 (5+5)/(6+10) 기록');
+    assert.equal(rel['곽가'].direction.rel, 0.5, '1건(<20) → 50% 고정');
+    assert.equal(rel['곽가'].direction.rel_shrunk, Math.round(((0 + 5) / (1 + 10)) * 1000) / 1000, '방향 축소식 (0+5)/(1+10) 기록');
     // 무채점 책사의 기본 50%는 synthesize 미주입 경로(council.test 시나리오6 r3)가 검증 — 여기선 의견만 있고 채점 0건인 책사
     seedVerdict(dir, { id: 'CV-NB', agenda_id: 'AG-NB', advisor: '노숙' });
     assert.equal(council.computeReliability({ dataDir: dir })['노숙'].timing.rel, 0.5, '채점 0건 → (0+5)/(0+10)=50%');

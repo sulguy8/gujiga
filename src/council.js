@@ -362,6 +362,8 @@ async function aiVoices(agendas, opts) {
   return out;
 }
 
+const REL_MIN_SCORED = 20; // 신뢰도 표본 하한(지령 024 규칙 4)
+
 // ---------- 실력 신뢰도(지령 017 단계 3 — 축소 적중률) ----------
 // 장부의 score 이벤트에서 책사별 (적중+5)/(채점+10)을 타이밍(5d)·방향(20d) 따로 계산.
 // 채점 0건이면 0.5(전원 50% 시작). excluded 미집계.
@@ -382,10 +384,14 @@ function computeReliability(opts) {
     const a = acc[adv] || { timing: { scored: 0, hits: 0 }, direction: { scored: 0, hits: 0 } };
     out[adv] = {};
     for (const k of ['timing', 'direction']) {
+      const shrunk = Math.round(((a[k].hits + 5) / (a[k].scored + 10)) * 1000) / 1000;
       out[adv][k] = {
         scored: a[k].scored, hits: a[k].hits,
-        rel: Math.round(((a[k].hits + 5) / (a[k].scored + 10)) * 1000) / 1000,
-        provisional: a[k].scored < 10, // 10건 미만 '참고 수준'
+        // 표본 하한(지령 024 규칙 4 — 12/4 회고: 6건 성적이 판을 바꾼 국면 편향):
+        // 채점 20건 미만이면 실력 신뢰도 0.5 고정. 축소 적중률은 rel_shrunk로 기록만.
+        rel: a[k].scored >= REL_MIN_SCORED ? shrunk : 0.5,
+        rel_shrunk: shrunk,
+        provisional: a[k].scored < REL_MIN_SCORED, // 하한 미달 '참고 수준'
       };
     }
   }

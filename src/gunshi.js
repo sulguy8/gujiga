@@ -24,6 +24,8 @@ const ledger = require('./ledger');
 const paths = require('./paths');
 const { kstParts } = require('./kst');
 const council = require('./council');
+const probation = require('./probation');
+const vanguardPolicy = require('./vanguard_policy');
 
 // ---------- 숫자 검증기 ----------
 // 입력(판정값·스냅샷)에 있는 숫자만 출력에 허용한다.
@@ -75,6 +77,29 @@ function logGunshi(type, feature, extra, opts) {
   ledger.append('gunshi_log', Object.assign({}, extra || {}, {
     id: crypto.randomUUID(), type, feature, created_at: new Date().toISOString(),
   }), opts);
+}
+
+// 계책의 선발대 줄 조립(지령 024 규칙 2·3 — 순수 함수, 테스트 대상).
+// policy: { active(플래그), ban:{banned,reasons}, probation(수습 여부) }
+function vanguardCouncilLines(councilResult, agendas, policy) {
+  const out = [];
+  for (const r of councilResult.results) {
+    if (!(r.vanguard && r.vanguard.required)) continue;
+    const a = agendas.find((x) => x.id === r.agenda_id) || {};
+    const name = a.name || a.ticker || r.agenda_id;
+    if (!policy.active) {
+      out.push(`참고: 선발대 조건 충족(${name}) — 중지 중(장료 선발대 수습, 재개는 백테스트+군주 승인)`);
+      continue;
+    }
+    if (policy.ban && policy.ban.banned) {
+      out.push(`참고: 선발대 조건 충족(${name}) — 금지 조건: ${policy.ban.reasons.join(' · ')}`);
+      continue;
+    }
+    const sp = r.vanguard.spec || {};
+    const tag = policy.probation ? '(수습)' : '';
+    out.push(`선발대 출사표(장료)${tag}: ${name} 1주 지정가 ${sp.price != null ? sp.price : '현재가 근처'} · 성벽 ${sp.stop != null ? sp.stop : '진입가 -4%(종가)'} · 깃발 ${sp.flag != null ? sp.flag : '진입가 +8%(선발대 전용)'} - 채택은 군주`);
+  }
+  return out;
 }
 
 const WEATHER_KO = { defense: '방어', attack: '공격', neutral: '중립' };
@@ -178,17 +203,18 @@ async function morningCouncil(opts) {
     });
   }
 
-  // 선발대 출사표 포함(지령 023): 장료 선발대 + 제갈량 종합이 -3 이하가 아니면 계책에 반드시 포함(채택은 군주)
+  // 선발대 출사표 포함(지령 023) + 운용 정책(지령 024 규칙 2·3):
+  //  중지 중이거나 금지 조건(신호5 꺼짐·코스피 5일 +10% 초과)이면 출사표 대신 '참고' 한 줄.
+  //  장료 의견·채점은 runCouncil에서 이미 계속되고 있다 — 여기는 계책 표기만.
   let finalReport = report;
   if (councilResult) {
-    const vg = [];
-    for (const r of councilResult.results) {
-      if (r.vanguard && r.vanguard.required) {
-        const a = agendas.find((x) => x.id === r.agenda_id) || {};
-        const sp = r.vanguard.spec || {};
-        vg.push(`선발대 출사표(장료): ${a.name || a.ticker || r.agenda_id} 1주 지정가 ${sp.price != null ? sp.price : '현재가 근처'} · 성벽 ${sp.stop != null ? sp.stop : '진입가 -4%(종가)'} · 깃발 ${sp.flag != null ? sp.flag : '진입가 +8%(선발대 전용)'} - 채택은 군주`);
-      }
-    }
+    const sig5 = (j.signals || []).find((s) => s.no === 5);
+    const policy = {
+      active: vanguardPolicy.isActive(opts),
+      ban: vanguardPolicy.ban({ signal5On: !!(sig5 && sig5.on), kospi5dPct: collected.judgeInputs.kospi_5d_pct }),
+      probation: probation.isProbation(probation.VANGUARD_RULE_ID, opts),
+    };
+    const vg = vanguardCouncilLines(councilResult, agendas, policy);
     if (vg.length > 0) {
       finalReport = report + '\n' + vg.join('\n');
       fs.writeFileSync(reportFile, finalReport + '\n', 'utf8');
@@ -213,6 +239,19 @@ async function draftFromSignal(data, strategistOpts) {
         logGunshi('proximity_wait', 'draft', { symbol: w.symbol, gapPct: prox.gapPct, message: prox.message }, strategistOpts);
         return { saved: false, waiting: true, message: prox.message, gapPct: prox.gapPct };
       }
+    }
+  }
+  // 선발대 초안 생성 금지(지령 024 규칙 2·3 — 군사 검토 12/4): 계책 줄 억제만으론 1중 방어.
+  // 중지 중이면 생성 거부, 재개 후에도 금지 조건(신호5 꺼짐·결측, 코스피 5일 +10% 초과)이면 거부.
+  if (data && data.vanguard === true) {
+    if (!vanguardPolicy.isActive(strategistOpts)) {
+      logGunshi('vanguard_inactive', 'draft', { symbol: data.watch && data.watch.symbol }, strategistOpts);
+      return { saved: false, reason: 'vanguard_inactive' };
+    }
+    const vb = vanguardPolicy.ban({ signal5On: data.signal5On, kospi5dPct: data.kospi5dPct });
+    if (vb.banned) {
+      logGunshi('vanguard_banned', 'draft', { symbol: data.watch && data.watch.symbol, reasons: vb.reasons }, strategistOpts);
+      return { saved: false, reason: 'vanguard_banned', reasons: vb.reasons };
     }
   }
   const res = strategist.call('draft', { data }, strategistOpts);
@@ -330,4 +369,4 @@ async function insight(decision, strategistOpts, opts) {
   return d;
 }
 
-module.exports = { morningCouncil, draftFromSignal, advise, insight, verifyNumbers };
+module.exports = { morningCouncil, draftFromSignal, advise, insight, verifyNumbers, vanguardCouncilLines };

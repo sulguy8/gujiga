@@ -64,6 +64,10 @@ function asideDraft(env, side, symbol, qty, price, opt) {
     deadline: opt.deadline || today,
     troops: Math.max(1, Math.floor((qty * price) / 10000)),
     hypothesis_ids: Array.isArray(opt.hypothesis_ids) ? opt.hypothesis_ids : null,
+    // 수습 규칙 근거 표시 통과(지령 024 규칙 1 — 12/4 사고 경로가 바로 aside_chat):
+    // 표시가 여기서 끊기면 관문 probation_rule이 발동하지 못한다.
+    vanguard: opt.vanguard === true ? true : undefined,
+    rule_basis: Array.isArray(opt.rule_basis) ? opt.rule_basis : undefined,
     user_confirmed: opt.confirmed === true,
     created_by: 'aside_chat',
     reason: opt.reason,
@@ -576,4 +580,4 @@ function start(opts) {
   });
 }
 
-module.exports = { start };
+module.exports = { start, asideDraft }; // asideDraft는 테스트용 노출(수습 표시 통과 검증 — 지령 024)
