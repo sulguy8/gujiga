@@ -215,7 +215,7 @@ function render(data, opts2, extras) {
       const bucket = agendaType === 'hold' ? 'direction' : 'timing';
       const b = reliability && reliability[advisor] && reliability[advisor][bucket];
       if (!b) return '';
-      return ` ${Math.round(b.rel * 100)}%${b.provisional ? '*' : ''}`; // * = 표본 10건 미만(참고 수준)
+      return ` ${Math.round(b.rel * 100)}%${b.provisional ? '*' : ''}`; // * = 채점 20건 미만(50% 고정 — 지령 024)
     };
     const voteChip = (v, agendaType) => {
       const cls = (v.stance === '출병' || v.stance === '보유') ? ' go' : (v.stance === '반대' || v.stance === '회군') ? ' no' : '';
@@ -233,7 +233,7 @@ function render(data, opts2, extras) {
           apprentices.map((v) => voteChip(v, a.agendaType)).join('') + '</div>');
       }
     }
-    if (reliability) H.push('<p class="m">신뢰도 = (적중+5)/(채점+10), * = 표본 10건 미만(참고 수준)</p>');
+    if (reliability) H.push('<p class="m">신뢰도: 채점 20건 미만은 50% 고정(* 표시, 축소 적중률은 기록만), 20건부터 (적중+5)/(채점+10)</p>');
     H.push('</div>');
   }
   H.push('</div>');

@@ -420,11 +420,12 @@ async function buildCouncilAgendas(date, opts) {
     entries++;
   }
 
-  // --- 충족 추적·선발대 안건(지령 023 — 장료·허유 입력) ---
-  // '출병 조건 충족'은 가격대 밴드 ±3% 진입(기존 entry 안건 조건)으로 근사해 첫 충족일·기준가·
-  // KODEX 기준가를 기록한다(근사임 — 군주 확인 항목, 보고 명기). 추적 중인 성이
-  // ① 충족 후 3거래일 넘게 미진입이거나 ② 상단 +5% 이상 달아나면, 밴드 밖이어도
-  // 선발대 검토용 entry 안건을 1건까지 추가한다(장료·허유가 waiting으로 판정).
+  // --- 충족 추적·선발대 안건(지령 023 — 장료·허유 입력 / 지령 024 규칙 6 개정) ---
+  // '출병 조건 충족'은 동남풍 신호등 기준(±3% 밴드 근사 폐지 — 12/4 회고):
+  //  · KODEX(069500): 최근 스냅샷 신호등 4/6 이상인 날(실전 재진입 기준).
+  //  · 개별 성: watchlist.condition_met === true(근거 조건 충족 — 군주·군사 수기 표시).
+  // 추적 중인 성이 ① 충족 후 3거래일 넘게 미진입(상단 위)이거나 ② 상단 +5% 이상
+  // 달아나면, 밴드 밖이어도 선발대 검토용 entry 안건을 1건까지 추가한다(장료·허유가 waiting으로 판정).
   {
     const tracker = state.read('entry_met_tracker', opts) || {};
     const benchState = state.read('benchmark_state', opts) || {};
@@ -463,13 +464,31 @@ async function buildCouncilAgendas(date, opts) {
       };
     };
 
+    // 충족 판정(지령 024 규칙 6): KODEX는 최근 스냅샷 신호등 4/6 이상, 개별 성은 수기 플래그.
+    // 스냅샷은 당일 군의 전이라 아직 없을 수 있다 — 당일 포함 최근 6일 안의 최신 스냅샷을 쓴다
+    // (주말 경계: 월요일 아침엔 금요일 스냅샷 — 어느 날 신호인지 met_basis_date로 기록해 사후 검증).
+    const latestSignals = () => {
+      let d = new Date(`${date}T00:00:00`);
+      for (let i = 0; i < 6; i++) {
+        const ds = fmtD(d);
+        const snap = market.loadSnapshot(ds, opts);
+        if (snap && Array.isArray(snap.signals)) return { on: snap.signals.filter((s) => s.on).length, basisDate: ds };
+        d = new Date(d.getTime() - 864e5);
+      }
+      return { on: null, basisDate: null }; // 스냅샷 없음 — 보수(미충족)
+    };
+    const sig = latestSignals();
+    const signalsOn = sig.on;
+
     // 1) 추적 시작·기존 entry 안건에 waiting 주입
     for (const w of watchAll) {
       const price = quoteOf(w.symbol);
       if (price == null) continue;
-      const inBand3 = price >= w.entry_low * 0.97 && price <= w.entry_high * 1.03;
-      if (inBand3 && !tracker[w.symbol]) {
-        tracker[w.symbol] = { first_date: date, base_price: price, kodex_base: kodexNow };
+      const met = w.symbol === kodexBand.KODEX
+        ? (signalsOn != null && signalsOn >= 4)
+        : w.condition_met === true;
+      if (met && !tracker[w.symbol]) {
+        tracker[w.symbol] = { first_date: date, base_price: price, kodex_base: kodexNow, met_basis_date: w.symbol === kodexBand.KODEX ? sig.basisDate : date };
         trackerDirty = true;
       }
       const ag = agendas.find((a) => a.agenda_type === 'entry' && a.ticker === w.symbol);

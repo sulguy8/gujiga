@@ -458,7 +458,9 @@ test('지령017-7: 군막 회의 — 견습 줄 분리(표결 제외 표기)·�
       const { body } = await request(srv.port);
       assert.match(body, /견습\(참고·표결 제외\)/, '견습 줄 분리');
       assert.match(body, /합계 -1\.5/, '견습 참고 합계 표시');
-      assert.match(body, /신뢰도 = \(적중\+5\)\/\(채점\+10\)/, '신뢰도 설명');
+      // 지령 024 규칙 4: 범례가 표본 하한(20건 미만 50% 고정)을 설명해야 한다
+      assert.match(body, /채점 20건 미만은 50% 고정/, '신뢰도 설명(024 하한)');
+      assert.match(body, /\(적중\+5\)\/\(채점\+10\)/, '축소식 설명 유지');
       assert.match(body, /곽가 출병 50%\*/, '신뢰도 칸(기본 50%·참고 수준 *)');
     });
   } finally { rm(dir); }

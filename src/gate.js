@@ -24,6 +24,7 @@ const ledger = require('./ledger');
 const paths = require('./paths');
 const orderDraft = require('./order_draft');
 const generalRank = require('./general_rank');
+const probation = require('./probation');
 const { kstParts } = require('./kst');
 
 const DEFAULT_GATE_CONFIG = path.join(__dirname, '..', 'config', 'gate.json');
@@ -183,6 +184,10 @@ async function runChecks(draft, env, api, opts) {
     const wl = state.read('watchlist', opts);
     const ok = Array.isArray(wl) && wl.some((w) => w.symbol === draft.symbol && w.status !== 'excluded');
     if (!ok) return { reason: 'not_whitelisted', detail: {} };
+    // ④-보강(지령 024 규칙 1): 수습(probation) 규칙 근거 출사표는 실전 차단.
+    // 매도는 제외(회군 보장) — 이 블록이 실전 '매수'만이라 자동 충족.
+    const prob = probation.draftBlock(draft, opts);
+    if (prob.blocked) return { reason: 'probation_rule', detail: { ids: prob.ids, note: '수습 규칙 근거 — 백테스트/모의 5거래일 + 군주 승인으로 해제' } };
   }
   if (!Number.isInteger(draft.price) || draft.price <= 0) return { reason: 'market_order', detail: {} };
 

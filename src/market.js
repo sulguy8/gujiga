@@ -35,7 +35,11 @@ async function dailyKospi(opts) {
   const ma20 = closes.length >= 20
     ? closes.slice(-20).reduce((s, x) => s + x, 0) / 20
     : null;
-  return { close, ma20, bars: bars.length, source: 'kis_j' };
+  // 최근 5거래일 수익률(지령 024 규칙 2 — 선발대 과열 금지 조건용)
+  const chg5dPct = closes.length >= 6
+    ? Math.round(((close / closes[closes.length - 6]) - 1) * 1000) / 10
+    : null;
+  return { close, ma20, chg5dPct, bars: bars.length, source: 'kis_j' };
 }
 
 // ② 네이버 m.stock '지수' API(장중) — 참고용 고정. 판정 입력 금지.
@@ -124,7 +128,7 @@ async function collect(opts) {
   const sources = {};
   const missing = [];
   const judgeInputs = {
-    night_future_pct: null, kospi_close: null, kospi_ma20: null,
+    night_future_pct: null, kospi_close: null, kospi_ma20: null, kospi_5d_pct: null,
     foreign_net_days: null, us_summary: null,
     sox_base_low: null, sox_base_low_date: null, event_calendar: null,
   };
@@ -134,6 +138,7 @@ async function collect(opts) {
     const k = await dailyKospi(opts);
     judgeInputs.kospi_close = k.close;
     judgeInputs.kospi_ma20 = k.ma20;
+    judgeInputs.kospi_5d_pct = k.chg5dPct; // 선발대 과열 금지 조건(지령 024) — 신호 판정엔 미사용
     sources.kospi_close = 'kis_j';
     sources.kospi_ma20 = 'kis_j';
     if (k.ma20 == null) missing.push('kospi_ma20');
@@ -219,6 +224,7 @@ function saveSnapshot(collected, judgment, opts) {
     night_future_pct: collected.judgeInputs.night_future_pct,
     kospi_close: collected.judgeInputs.kospi_close,
     kospi_ma20: collected.judgeInputs.kospi_ma20,
+    kospi_5d_pct: collected.judgeInputs.kospi_5d_pct,
     foreign_net_days: collected.judgeInputs.foreign_net_days,
     us_summary: collected.judgeInputs.us_summary,
     sox_base_low: collected.judgeInputs.sox_base_low,
