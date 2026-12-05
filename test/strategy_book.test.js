@@ -2,8 +2,8 @@
 
 // TST-020 — 병법서·논공행상 화면 보강(TSK-021 / SCR-006·007 / REQ-024·026)
 // 실행: node --test — 실서버·실키·실claude 0.
-// 병법서·논공행상 '조회'는 현황판(62900, 읽기 전용 유지). '군주 판정 대기' 확정은
-// 관문(62910) 같은 출처 POST + 1회용 CSRF로만. 수동 검수(4·5 일부)는 군주 몫.
+// 병법서·논공행상 '조회'는 현황판(48900, 읽기 전용 유지). '군주 판정 대기' 확정은
+// 관문(48910) 같은 출처 POST + 1회용 CSRF로만. 수동 검수(4·5 일부)는 군주 몫.
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -85,7 +85,7 @@ test('시나리오3: 4분면 집계·준수율 검산·0건은 해당 없음', (
   assert.equal(empty.compliantRatePct, null, '0건 — 해당 없음(0 나누기 방지)');
 });
 
-// ===== 병법서·논공행상 조회(현황판 62900 — 읽기 전용 유지) =====
+// ===== 병법서·논공행상 조회(현황판 48900 — 읽기 전용 유지) =====
 async function bootWeb() {
   const dir = makeTmpDir();
   // 증거 7/10(출병 1 포함) 가설
@@ -171,7 +171,7 @@ test('시나리오2·3: 논공행상 — 4분면 표·준수율 별도 열·명�
     assert.match(page.body, /-30,?000/, '손익 열');
     // 현황판은 여전히 읽기 전용
     const p = await post(s.srv.port, '/hypotheses', {});
-    assert.equal(p.status, 405, '62900 POST 405(읽기 전용 유지)');
+    assert.equal(p.status, 405, '48900 POST 405(읽기 전용 유지)');
   } finally {
     await s.srv.close(); rm(s.dir);
   }

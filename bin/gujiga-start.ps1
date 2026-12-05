@@ -6,7 +6,7 @@
 #       출력은 gujiga-data\logs\<이름>-<기동시각>.log(.err.log)로 — node가 UTF-8로 직접 쓴다
 #       (PowerShell 파이프 경유 한글 깨짐 회피). 같은 날 재기동은 새 파일(덮어쓰기 방지).
 #       작업 스케줄러·서비스 등록 없음(보관용 등록 스크립트는 별도, 실행 안 함).
-#       관문이 이미 떠 있으면(62910 /ping 응답) 관문은 건너뛴다.
+#       관문이 이미 떠 있으면(48910 /ping 응답) 관문은 건너뛴다.
 # 종료: bin\gujiga-stop.ps1 · 상태: npm run status
 # 기동 확인 규칙 불변(군령 10): ping 200은 생존만 — 정상 확인은 관문 경유 모의 잔고 조회까지.
 
@@ -14,8 +14,8 @@ $repo = Split-Path -Parent $PSScriptRoot
 $keys = $env:GUJIGA_KIS_KEYS
 if (-not $keys) { $keys = "C:\Users\조용수\.aside\u\1\secrets\kis.json.enc" }
 
-# 관문 포트(설정 파일 — 기본 62910)
-$gatePort = 62910
+# 관문 포트(설정 파일 — 기본 48910)
+$gatePort = 48910
 $cfgPath = Join-Path $repo "config\gatekeeper.json"
 if (Test-Path $cfgPath) {
   try {
@@ -60,8 +60,8 @@ function Start-Hidden([string]$scriptPath, [string]$label, [string]$logName, [sw
   Write-Host "기동: $label (창 없음, 로그 $out)"
 }
 
-# 현황판 포트(설정 파일 — 기본 62900, 안내 문구용. 기동 자체는 web.js가 config를 읽는다)
-$dashPort = 62900
+# 현황판 포트(설정 파일 — 기본 48900, 안내 문구용. 기동 자체는 web.js가 config를 읽는다)
+$dashPort = 48900
 $webCfgPath = Join-Path $repo "config\web.json"
 if (Test-Path $webCfgPath) {
   try {

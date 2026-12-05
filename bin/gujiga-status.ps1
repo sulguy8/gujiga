@@ -4,8 +4,8 @@
 
 $repo = Split-Path -Parent $PSScriptRoot
 
-# 관문 포트(설정 파일 — 기본 62910)
-$gatePort = 62910
+# 관문 포트(설정 파일 — 기본 48910)
+$gatePort = 48910
 $cfgPath = Join-Path $repo "config\gatekeeper.json"
 if (Test-Path $cfgPath) {
   try {
@@ -21,8 +21,8 @@ try {
   if ($r.StatusCode -eq 200) { $gate = "200 OK" }
 } catch {}
 
-# 1-2. 현황판 응답(62900 — config\web.json)
-$dashPort = 62900
+# 1-2. 현황판 응답(48900 — config\web.json)
+$dashPort = 48900
 $webCfgPath = Join-Path $repo "config\web.json"
 if (Test-Path $webCfgPath) {
   try {

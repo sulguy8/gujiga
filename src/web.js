@@ -30,11 +30,11 @@ const LOOPBACK = '127.0.0.1';
 
 function loadConfig(opts) {
   if (opts && (opts.port != null || opts.host)) {
-    return { host: (opts && opts.host) || LOOPBACK, port: opts.port != null ? opts.port : 62900 };
+    return { host: (opts && opts.host) || LOOPBACK, port: opts.port != null ? opts.port : 48900 };
   }
   const p = (opts && opts.configPath) || process.env.GUJIGA_WEB_CONFIG || DEFAULT_CONFIG_PATH;
   const cfg = JSON.parse(fs.readFileSync(p, 'utf8'));
-  return { host: cfg.host || LOOPBACK, port: cfg.port != null ? cfg.port : 62900 };
+  return { host: cfg.host || LOOPBACK, port: cfg.port != null ? cfg.port : 48900 };
 }
 
 // Host 헤더 허용 목록: localhost / 127.0.0.1 (+포트)
@@ -265,7 +265,7 @@ function render(data, opts2, extras) {
   } catch (e) { /* 집계 실패 시 생략 */ }
   H.push('</div></div>');
 
-  // 입금 확인 대기 배지만(출사표 003) — 확정은 관문(62910)에서
+  // 입금 확인 대기 배지만(출사표 003) — 확정은 관문(48910)에서
   try {
     const dd = paths2.resolveDataDir(opts2 || {});
     const readL = (name) => {
@@ -280,7 +280,7 @@ function render(data, opts2, extras) {
     }
   } catch (e) { /* 집계 실패 시 생략 */ }
 
-  // 옥새 찍는 곳(관문 62910 제공)으로 가는 링크만 — 이 화면 자체는 계속 읽기 전용
+  // 옥새 찍는 곳(관문 48910 제공)으로 가는 링크만 — 이 화면 자체는 계속 읽기 전용
   H.push(`<p><a href="/nations">${terms.TERMS.nations_title} (촉·위·오)</a> · <a href="/council">${terms.TERMS.council_title}</a> · ` +
     `<a href="/council/merit">${terms.TERMS.merit_board}</a> · <a href="/hypotheses">병법서</a> · <a href="/merit">논공행상</a></p>`);
   H.push(`<p><a href="http://127.0.0.1:${gatePort()}/drafts">${terms.TERMS.gate_exec} 열기 (관문 — 출사표 확인·실행)</a></p>`);
@@ -316,7 +316,7 @@ async function homeExtras(opts) {
 }
 
 // ====================== 병법서(SCR-007)·논공행상(SCR-006) — 읽기 전용(TSK-021) ======================
-// 조회는 현황판(62900)에서, '군주 판정 대기' 확정은 관문(62910) POST+CSRF에서만.
+// 조회는 현황판(48900)에서, '군주 판정 대기' 확정은 관문(48910) POST+CSRF에서만.
 
 const STATUS_KO = { hypothesis: '가설', testing: '검증 중', verified: '검증됨', discarded: '폐기' };
 const QUAD_KO = { merit: '전공', fluke: '요행', honorable_defeat: '명예로운 패배', true_failure: '진짜 실패', draw: '무승부' };
@@ -586,13 +586,13 @@ function pageHead(title) {
   return H;
 }
 
-// 관문 포트(설정 파일 — 기본 62910)
+// 관문 포트(설정 파일 — 기본 48910)
 function gatePort() {
   try {
     const cfg = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'config', 'gatekeeper.json'), 'utf8'));
-    return cfg.port != null ? cfg.port : 62910;
+    return cfg.port != null ? cfg.port : 48910;
   } catch (e) {
-    return 62910;
+    return 48910;
   }
 }
 

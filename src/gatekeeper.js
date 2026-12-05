@@ -34,13 +34,13 @@ function loadConfig(opts) {
   if (opts && (opts.port != null || opts.tokenFile)) {
     return {
       host: opts.host || LOOPBACK,
-      port: opts.port != null ? opts.port : 62910,
+      port: opts.port != null ? opts.port : 48910,
       tokenFile: opts.tokenFile,
     };
   }
   const p = (opts && opts.configPath) || process.env.GUJIGA_GATE_CONFIG || DEFAULT_CONFIG_PATH;
   const cfg = JSON.parse(fs.readFileSync(p, 'utf8'));
-  return { host: cfg.host || LOOPBACK, port: cfg.port != null ? cfg.port : 62910, tokenFile: cfg.token_file };
+  return { host: cfg.host || LOOPBACK, port: cfg.port != null ? cfg.port : 48910, tokenFile: cfg.token_file };
 }
 
 function hostAllowed(hostHeader) {
@@ -75,7 +75,7 @@ function asideDraft(env, side, symbol, qty, price, opt) {
 }
 
 // ====================== 출사표 확인·실행 창 (TSK-010 / SCR-001) ======================
-// 현황판(62900)은 읽기 전용이므로, 실행 창은 관문이 같은 출처(same-origin)로 직접 제공한다.
+// 현황판(48900)은 읽기 전용이므로, 실행 창은 관문이 같은 출처(same-origin)로 직접 제공한다.
 // 보안: 페이지 로드 때 1회용 CSRF 토큰 발급, 실행/반려 POST는 CSRF + Origin(루프백) 검사.
 // 이 경로의 실전 전송은 정책상 잠김(created_by='ui'/'ai'/'system' — TSK-012 전) — 모의만 실제 동작.
 
@@ -313,7 +313,7 @@ function start(opts) {
     }
 
     // ---- 군주 판정 대기(TSK-021 / REQ-024): 판정식 없는 증거의 success/fail 확정 ----
-    // 조회는 현황판(62900)이 아니라 여기(관문)에서 — 확정 POST는 same-origin+CSRF로만.
+    // 조회는 현황판(48900)이 아니라 여기(관문)에서 — 확정 POST는 same-origin+CSRF로만.
     if (req.method === 'GET' && urlPath === '/judgments') {
       const hypMod = require('./hypothesis');
       const pend = hypMod.pendingJudgments(gateOpts);
