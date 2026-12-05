@@ -9,7 +9,7 @@
 #       schtasks /TR의 경로 띄어쓰기 버그를 피해 인자를 분리해 넘긴다.
 #       배터리 상태에서도 중지되지 않게 하고, 실행 시간 제한을 0(무제한)으로 둔다.
 # 해제: bin\gatekeeper-task-unregister.ps1
-# 확인: Get-ScheduledTask -TaskName "gujiga-gatekeeper"  /  curl http://127.0.0.1:62910/ping
+# 확인: Get-ScheduledTask -TaskName "gujiga-gatekeeper"  /  curl http://127.0.0.1:48910/ping
 
 $taskName = "gujiga-gatekeeper"
 $nodeExe  = (Get-Command node).Source

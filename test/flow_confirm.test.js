@@ -150,7 +150,7 @@ test('pdno: 종목코드 없는 체결 행은 회군 감지 스킵 + 기록(포�
   }
 });
 
-// ===== 3. flow_pending 확인 화면(관문 62910) =====
+// ===== 3. flow_pending 확인 화면(관문 48910) =====
 async function bootGate() {
   const dir = makeTmpDir();
   const keysPath = path.join(dir, 'k.enc');
@@ -224,7 +224,7 @@ test('현황판: 입금 확인 대기 배지 + 관문 링크, 0건이면 미표�
     try {
       const res = await get(srv.port, '/');
       assert.match(res.body, /입금.*확인.*대기.*1건|확인 대기 1건/, '배지 표시');
-      assert.match(res.body, /62910\/flows/, '관문 링크');
+      assert.match(res.body, /48910\/flows/, '관문 링크');
     } finally {
       await srv.close();
     }

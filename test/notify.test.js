@@ -90,7 +90,7 @@ function sampleEvent() {
       symbol: '005930', condition: 'stop_approach', price: 10250,
       account_no: '12345678-01', balance: 9876543, 잔고: 9876543,
     },
-    deeplink: 'http://127.0.0.1:62900/',
+    deeplink: 'http://127.0.0.1:48900/',
   };
 }
 

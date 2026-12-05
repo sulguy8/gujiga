@@ -366,9 +366,9 @@ test('지시5: 페이지에 이모지가 없다', async () => {
 });
 
 // ===== 포트 설정 파일 =====
-test('설정: config/web.json 기본 포트가 62900이고 예약 포트와 겹치지 않는다', () => {
+test('설정: config/web.json 기본 포트가 48900이고 예약 포트와 겹치지 않는다', () => {
   const cfg = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'config', 'web.json'), 'utf8'));
-  assert.equal(cfg.port, 62900);
+  assert.equal(cfg.port, 48900);
   assert.ok(![62838, 8079, 8080].includes(cfg.port), 'OCTET·8079·8080과 충돌 없음');
 });
 

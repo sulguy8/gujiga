@@ -1,7 +1,7 @@
 'use strict';
 
 // TST-026 — 책사단 화면(TSK-027): 의견판(/council)·공적판(/council/merit)
-// 실행: node --test — fixture 장부, 현황판 62900 서버 핸들러 검사. 실데이터·네트워크 0.
+// 실행: node --test — fixture 장부, 현황판 48900 서버 핸들러 검사. 실데이터·네트워크 0.
 
 const test = require('node:test');
 const assert = require('node:assert/strict');

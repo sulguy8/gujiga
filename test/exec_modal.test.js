@@ -4,7 +4,7 @@
 // 상위: TSK-010 / SCR-001 / REQ-002 / TSK-005(게이트)
 // 실행: node --test (Node 내장, 외부 패키지 0)
 //
-// 실행 창은 관문(62910)이 같은 출처로 직접 제공한다(현황판 62900은 읽기 전용 유지).
+// 실행 창은 관문(48910)이 같은 출처로 직접 제공한다(현황판 48900은 읽기 전용 유지).
 // 보안: 페이지 로드 때 1회용 CSRF 토큰, POST의 Origin·Host 검사.
 // 이 경로(created_by='ai'/'ui'/'system')의 실전은 정책상 잠김(TSK-012 전) — 모의만 실제 동작.
 // 수동 항목(군주): 시나리오 3(짧은 탭 오터치)·4(클릭 흐름) — 2단 확인 마크업은 자동 검사.
@@ -346,7 +346,7 @@ test('현황판: 실행 창으로 가는 링크만 추가(쓰기 경로는 여�
     const srv = await web.start({ dataDir: dir, port: 0, today: '2026-11-25' });
     try {
       const res = await get(srv.port, '/');
-      assert.match(res.body, /62910\/drafts/, '실행 창 링크');
+      assert.match(res.body, /48910\/drafts/, '실행 창 링크');
       // 읽기 전용 유지(POST 405)
       const p = await post(srv.port, '/', {});
       assert.equal(p.status, 405, '현황판은 계속 읽기 전용');
