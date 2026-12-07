@@ -68,7 +68,9 @@ function fakeKis(cfg) {
       if (u.pathname === '/oauth2/tokenP') return reply({ access_token: 'FAKE-T', access_token_token_expired: `${new Date(Date.now() + 24 * 3600 * 1000).toISOString().slice(0, 10)} 23:59:59` });
       if (u.pathname.endsWith('inquire-balance')) {
         const b = cfg.balance || { cash: 900000, total: 1000000 };
-        return reply({ rt_cd: '0', msg1: '정상', output1: [], output2: [{ dnca_tot_amt: String(b.cash), prvs_rcdl_excc_amt: String(b.cash), tot_evlu_amt: String(b.total) }] });
+        // 매도 oversell 검사(지령 025 A1) 대비 — 시나리오의 회군 매도가 보유 안에서 이뤄지도록 기본 보유를 둔다
+        const holdings = cfg.holdings || [{ prdt_name: 'x', pdno: '005930', hldg_qty: '999', pchs_avg_pric: '60000' }];
+        return reply({ rt_cd: '0', msg1: '정상', output1: holdings, output2: [{ dnca_tot_amt: String(b.cash), prvs_rcdl_excc_amt: String(b.cash), tot_evlu_amt: String(b.total) }] });
       }
       if (u.pathname.endsWith('itemchartprice')) {
         const sym = u.searchParams.get('FID_INPUT_ISCD');

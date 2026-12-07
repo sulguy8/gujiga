@@ -191,8 +191,27 @@ async function runChecks(draft, env, api, opts) {
   }
   if (!Number.isInteger(draft.price) || draft.price <= 0) return { reason: 'market_order', detail: {} };
 
-  // --- 매도는 여기까지(①②③④의 지정가) — 성벽 퇴각이 막히면 안 된다(군사 지시3) ---
-  if (!isBuy) return null;
+  // --- 매도는 여기까지(①②③④의 지정가) + 보유 초과·공매도 차단(지령 025 A1) ---
+  // 성벽 퇴각이 막히면 안 된다(군사 지시3) — 잔고 조회 실패 시엔 차단하지 않고 통과(회군 보장).
+  // 조회가 되면 보유 수량 초과 매도·무보유 매도(공매도)는 차단한다.
+  if (!isBuy) {
+    if (!Number.isInteger(draft.qty) || draft.qty < 1) {
+      return { reason: 'draft_invalid_bad_qty', detail: { qty: draft.qty, note: '매도 수량은 1 이상 정수' } };
+    }
+    try {
+      const bal = await api.balance();
+      // 한계(군사 검토 12/7): 이미 접수된 미체결 매도 수량은 차감하지 않는다 — 같은 회군을
+      // 2중 제출하면 여기는 통과하고 증권사가 거부한다. 미체결 차감은 다음 지령 후보.
+      // rt_cd≠0(조회 거절)·형식 이상은 '모름'(null) — 보유 0과 구분해 회군을 막지 않는다
+      const held = (bal && bal.rt === '0' && Array.isArray(bal.holdings))
+        ? bal.holdings.filter((h) => h.code === draft.symbol).reduce((s, h) => s + (h.qty || 0), 0)
+        : null;
+      if (held != null && draft.qty > held) {
+        return { reason: 'oversell', detail: { qty: draft.qty, held, note: held === 0 ? '무보유 매도(공매도) 차단' : '보유 수량 초과 매도 차단' } };
+      }
+    } catch (e) { /* 잔고 조회 실패 — 회군을 막지 않는다(통과). 초과분은 증권사가 거부 */ }
+    return null;
+  }
 
   const amount = draft.qty * draft.price;
 

@@ -776,6 +776,48 @@ function renderBacktest(opts) {
     H.push(`<p class="muted">${esc(g0.mddNote || '')}</p>`);
   }
   H.push(`<p class="muted">${esc(j.note || '')}</p>`);
+
+  // 묶음 결과(지령 025 B): gujiga-data/backtest/bundle.json — 있으면 아래에 덧붙인다
+  let bj = null;
+  try {
+    bj = JSON.parse(fs.readFileSync(path.join(paths2.resolveDataDir(opts), 'backtest', 'bundle.json'), 'utf8'));
+  } catch (e) { /* 묶음 결과 없음 — c2만 표시 */ }
+  if (bj) {
+    H.push('<hr><h2>백테스트 묶음(지령 025) — 핵심 보유·선발대·여몽</h2>');
+    H.push(`<p class="muted">실행 ${esc(kstMDHM(bj.ran_at) || bj.ran_at)} KST · 설계 ${esc(bj.period.design.join('~'))} / 검증 ${esc(bj.period.valid.join('~'))}</p>`);
+    H.push(`<p><b>${esc(bj.core.proxyNote || '')}</b></p>`);
+    const sName = { hold: '그냥 보유', dca: '월 1회 분할(금액가중)', signal: '신호등 충족일만', ma20: '20일선 위에서만' };
+    H.push('<section><h3>핵심 보유(코어) 4방식 — KODEX 200</h3><table><tr><th>방식</th><th>누적</th><th>연복리</th><th>MDD</th><th>최장 회복</th><th>설계</th><th>검증</th><th>전환</th></tr>');
+    for (const k of ['hold', 'dca', 'signal', 'ma20']) {
+      const s = bj.core.strategies[k] || {};
+      H.push(`<tr><td>${esc(sName[k])}</td><td class="num">${num(s.totalPct, '%')}</td><td class="num">${num(s.cagrPct, '%')}</td>` +
+        `<td class="num">${num(s.mddPct, '%')}</td><td class="num">${num(s.recoveryDays, '일')}</td>` +
+        `<td class="num">${num(s.designPct, '%')}</td><td class="num">${num(s.validPct, '%')}</td><td class="num">${num(s.switches)}</td></tr>`);
+    }
+    H.push('</table></section>');
+    const vName = { original: '선발대 원안(추격)', banned: '원안+금지 조건', waitOnly: '길목만 기다림' };
+    H.push(`<section><h3>장료 선발대 3안</h3><p class="muted">${esc(bj.vanguard.proxyNote || '')}</p>` +
+      '<table><tr><th>안</th><th>거래</th><th>평균</th><th>승률</th><th>합계</th><th>손절률</th><th>설계 합계</th><th>검증 합계</th></tr>');
+    for (const k of ['original', 'banned', 'waitOnly']) {
+      const v = bj.vanguard[k] || { design: {}, valid: {} };
+      H.push(`<tr><td>${esc(vName[k])}</td><td class="num">${num(v.trades)}</td><td class="num">${num(v.avgPct, '%')}</td>` +
+        `<td class="num">${num(v.winRatePct, '%')}</td><td class="num">${num(v.sumPct, '%')}</td><td class="num">${num(v.stopOutPct, '%')}</td>` +
+        `<td class="num">${num(v.design.sumPct, '%')}</td><td class="num">${num(v.valid.sumPct, '%')}</td></tr>`);
+    }
+    H.push('</table></section>');
+    const y = bj.yeomong || {};
+    H.push(`<section><h3>여몽 추세(대리 — KODEX)</h3><p class="muted">${esc(y.proxyNote || '')}</p>` +
+      '<table><tr><th>지평</th><th>이벤트</th><th>평균</th><th>승률</th><th>기준선</th><th>초과</th></tr>');
+    for (const [label, h] of [['20거래일', y.h20], ['60거래일', y.h60]]) {
+      if (!h) continue;
+      H.push(`<tr><td>${esc(label)}</td><td class="num">${num(h.all.events)}</td><td class="num">${num(h.all.avgPct, '%')}</td>` +
+        `<td class="num">${num(h.all.winRatePct, '%')}</td><td class="num">${num(h.all.baselinePct, '%')}</td><td class="num">${num(h.all.excessPct, '%p')}</td></tr>`);
+    }
+    H.push('</table></section>');
+    if (bj.notRun) {
+      H.push('<p class="muted">미실행: ' + esc(Object.values(bj.notRun).join(' / ')) + '</p>');
+    }
+  }
   H.push('<p><a href="/">군영 현황판으로</a></p></main></body></html>');
   return H.join('\n');
 }
