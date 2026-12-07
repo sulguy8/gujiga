@@ -36,6 +36,8 @@ const market = require('./market');
 const notify = require('./notify');
 const benchmark = require('./benchmark');
 const kodexBand = require('./kodex_band');
+const proximity = require('./proximity');
+const chartScore = require('./chart_score');
 const retreat = require('./retreat');
 const backup = require('./backup');
 const nation = require('./nation');
@@ -423,7 +425,7 @@ async function buildCouncilAgendas(date, opts) {
   // --- 충족 추적·선발대 안건(지령 023 — 장료·허유 입력 / 지령 024 규칙 6 개정) ---
   // '출병 조건 충족'은 동남풍 신호등 기준(±3% 밴드 근사 폐지 — 12/4 회고):
   //  · KODEX(069500): 최근 스냅샷 신호등 4/6 이상인 날(실전 재진입 기준).
-  //  · 개별 성: watchlist.condition_met === true(근거 조건 충족 — 군주·군사 수기 표시).
+  //  · 개별 성: watchlist.condition_met === true — HYP-B7·HYP-C4 성은 군의가 자동 판정(지령 025 A2), 그 외 수기.
   // 추적 중인 성이 ① 충족 후 3거래일 넘게 미진입(상단 위)이거나 ② 상단 +5% 이상
   // 달아나면, 밴드 밖이어도 선발대 검토용 entry 안건을 1건까지 추가한다(장료·허유가 waiting으로 판정).
   {
@@ -451,7 +453,46 @@ async function buildCouncilAgendas(date, opts) {
       }
       return n;
     };
-    const watchAll = (state.read('watchlist', opts) || []).filter((w) => w.status !== 'excluded' && w.entry_low != null && w.entry_high != null && !openSymbols.has(w.symbol));
+    const wlFull = state.read('watchlist', opts) || [];
+    const watchAll = wlFull.filter((w) => w.status !== 'excluded' && w.entry_low != null && w.entry_high != null && !openSymbols.has(w.symbol));
+
+    // 조건 충족 자동 표시(지령 025 A2): 군사는 gujiga-data에 쓸 권한이 없으므로 군의가 직접
+    // B7(차트 점수 4점 이상 + 매수 금지 필터 없음)·C4(20일선 회복 + 하락 둔화)를 계산해
+    // watchlist.condition_met를 세운다. 어느 규칙을 쓸지는 항목의 hypothesis_ids로 판단 —
+    // HYP-B7·HYP-C4 둘 다 없으면 수기 플래그 유지(자동 판정 안 함).
+    // 대리 표시: B7 채점은 상대강도(mkt) 미공급이라 그 항목 제외(+1 가능성 누락 — 보수 방향).
+    let wlDirty = false;
+    for (const w of watchAll) {
+      if (w.symbol === kodexBand.KODEX) continue; // KODEX는 신호등 기준(지령 024 규칙 6)
+      const hyp = Array.isArray(w.hypothesis_ids) ? w.hypothesis_ids : [];
+      const useB7 = hyp.includes('HYP-B7');
+      const useC4 = hyp.includes('HYP-C4');
+      if (!useB7 && !useC4) continue;
+      const bars = await getBars(w.symbol);
+      if (!bars || bars.length < 25) continue; // 봉 부족 — 기존 값 유지(보수)
+      const basis = [];
+      if (useC4) {
+        const c4 = proximity.c4Entry(bars.map((x) => x.close));
+        if (c4.met) basis.push('C4');
+      }
+      // B7은 60봉 이상만(군사 검토 12/7): 25~59봉이면 채점기가 '신규상장 모드'(5일선 기준)로
+      // 돌아 일반 종목 판정이 Aside(160봉 공급)와 다른 규칙이 된다 — 미만이면 생략(기존 값 유지).
+      if (useB7 && bars.length >= 60) {
+        try {
+          const cs = chartScore.analyze(bars, null);
+          if (cs.score >= 4 && cs.filters.length === 0) basis.push(`B7 차트 ${cs.score}점`);
+        } catch (e) { /* 채점 실패 — 그 규칙만 생략 */ }
+      }
+      if (useB7 && bars.length < 60 && !useC4) continue; // B7 전용 성이 봉 부족 — 판정 보류(기존 값 유지)
+      const met = basis.length > 0;
+      if (w.condition_met !== met) {
+        w.condition_met = met;
+        w.condition_met_date = date;
+        w.condition_met_basis = met ? basis.join(' · ') : null;
+        wlDirty = true;
+      }
+    }
+    if (wlDirty) state.write('watchlist', wlFull, opts);
     const waitingFor = (w, price) => {
       const t = tracker[w.symbol];
       if (!t) return undefined;
@@ -464,7 +505,7 @@ async function buildCouncilAgendas(date, opts) {
       };
     };
 
-    // 충족 판정(지령 024 규칙 6): KODEX는 최근 스냅샷 신호등 4/6 이상, 개별 성은 수기 플래그.
+    // 충족 판정(지령 024 규칙 6 / 025 A2): KODEX는 최근 스냅샷 신호등 4/6 이상, 개별 성은 condition_met(자동 또는 수기).
     // 스냅샷은 당일 군의 전이라 아직 없을 수 있다 — 당일 포함 최근 6일 안의 최신 스냅샷을 쓴다
     // (주말 경계: 월요일 아침엔 금요일 스냅샷 — 어느 날 신호인지 met_basis_date로 기록해 사후 검증).
     const latestSignals = () => {

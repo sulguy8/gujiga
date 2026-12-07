@@ -36,7 +36,8 @@ function fakeKis() {
       received.push({ path: u.pathname });
       const reply = (o) => { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(o)); };
       if (u.pathname === '/oauth2/tokenP') return reply({ access_token: 'FT', access_token_token_expired: (new Date(Date.now() + 86400000).toISOString().slice(0, 10) + ' 23:59:59') });
-      if (u.pathname.endsWith('inquire-balance')) return reply({ rt_cd: '0', output1: [], output2: [{ dnca_tot_amt: '2000000', prvs_rcdl_excc_amt: '2000000', tot_evlu_amt: '2500000' }] });
+      // 기본 보유(지령 025 A1 oversell 대비): 시나리오7 매도(qty 60)가 보유 안에서 이뤄지게
+      if (u.pathname.endsWith('inquire-balance')) return reply({ rt_cd: '0', output1: [{ prdt_name: 'x', pdno: '005930', hldg_qty: '999', pchs_avg_pric: '60000' }], output2: [{ dnca_tot_amt: '2000000', prvs_rcdl_excc_amt: '2000000', tot_evlu_amt: '2500000' }] });
       if (u.pathname.endsWith('order-cash')) return reply({ rt_cd: '0', msg1: '정상', output: { KRX_FWDG_ORD_ORGNO: '1', ODNO: '99' } });
       if (u.pathname.endsWith('inquire-daily-ccld')) return reply({ rt_cd: '0', output1: [] });
       reply({ rt_cd: '1', msg1: '?' });

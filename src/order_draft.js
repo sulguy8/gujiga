@@ -21,9 +21,15 @@ function isNum(v) {
 }
 
 // 출사표 성립 검증(REQ-001 값 제약). 통과 시 null, 실패 시 사유 문자열.
+// 매도(회군·익절)는 성벽·깃발·기한 없이 성립(지령 025 A1 — 12/7 회군이
+// missing_stop_price로 차단된 사고. 5항목 요구는 '매수' 출사표의 규율).
+const SELL_OPTIONAL = new Set(['stop_price', 'target_price', 'deadline']);
 function validate(d) {
   for (const f of REQUIRED) {
-    if (d[f] == null) return `missing_${f}`;
+    if (d[f] == null) {
+      if (d.side === 'sell' && SELL_OPTIONAL.has(f)) continue;
+      return `missing_${f}`;
+    }
   }
   if (!['buy', 'sell'].includes(d.side)) return 'bad_side';
   if (typeof d.symbol !== 'string' || d.symbol.length === 0) return 'bad_symbol';
