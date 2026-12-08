@@ -817,6 +817,42 @@ function renderBacktest(opts) {
     if (bj.notRun) {
       H.push('<p class="muted">미실행: ' + esc(Object.values(bj.notRun).join(' / ')) + '</p>');
     }
+    if (bj.core && bj.core.mergeNote) H.push(`<p class="muted">${esc(bj.core.mergeNote)}</p>`);
+  }
+
+  // 유니버스 결과(지령 026 B2~B4): gujiga-data/backtest/universe.json
+  let uj = null;
+  try {
+    uj = JSON.parse(fs.readFileSync(path.join(paths2.resolveDataDir(opts), 'backtest', 'universe.json'), 'utf8'));
+  } catch (e) { /* 유니버스 결과 없음 */ }
+  if (uj) {
+    H.push('<hr><h2>유니버스 백테스트(지령 026) — 코스닥·코스피 중소형 개별 종목</h2>');
+    H.push(`<p class="muted">실행 ${esc(kstMDHM(uj.ran_at) || uj.ran_at)} KST · ${num(uj.universe.stocks)}종목(코스닥 ${num(uj.universe.kosdaq)}) · ${esc(uj.universe.from)}~${esc(uj.universe.to)}</p>`);
+    H.push(`<p><b>${esc(uj.universe.caveat || '')}</b> · ${esc(uj.costNote || '')}</p>`);
+    const vName = { d1215: '12/15 진입', d1220: '12/20 진입', last3: '마지막 거래일 3일 전' };
+    H.push('<section><h3>B5 — 12월 진입 → 1월 말 청산(코스닥)</h3><table><tr><th>안</th><th>표본</th><th>평균</th><th>중앙</th><th>승률</th></tr>');
+    for (const [k, v] of Object.entries(uj.b5.variants || {})) {
+      H.push(`<tr><td>${esc(vName[k] || k)}</td><td class="num">${num(v.n)}</td><td class="num">${num(v.avgPct, '%')}</td><td class="num">${num(v.medPct, '%')}</td><td class="num">${num(v.winRatePct, '%')}</td></tr>`);
+    }
+    H.push('</table>');
+    H.push('<table><tr><th>연도(12월)</th><th>12/15 평균</th><th>12/20 평균</th><th>3일 전 평균</th></tr>');
+    for (const [y, m] of Object.entries(uj.b5.yearly || {})) {
+      H.push(`<tr><td>${esc(y)}</td><td class="num">${num(m.d1215 && m.d1215.avgPct, '%')}</td><td class="num">${num(m.d1220 && m.d1220.avgPct, '%')}</td><td class="num">${num(m.last3 && m.last3.avgPct, '%')}</td></tr>`);
+    }
+    H.push('</table></section>');
+    const evRow = (label, r) => {
+      if (!r) return '';
+      const L = [`<section><h3>${label}</h3><table><tr><th>지평</th><th>이벤트</th><th>평균</th><th>승률</th><th>기준선</th><th>초과</th></tr>`];
+      for (const [hl, h] of [['20거래일', r.h20], ['60거래일', r.h60]]) {
+        if (!h) continue;
+        L.push(`<tr><td>${hl}</td><td class="num">${num(h.n)}</td><td class="num">${num(h.avgPct, '%')}</td><td class="num">${num(h.winRatePct, '%')}</td><td class="num">${num(h.baselinePct, '%')}</td><td class="num">${num(h.excessPct, '%p')}</td></tr>`);
+      }
+      L.push('</table></section>');
+      return L.join('');
+    };
+    H.push(evRow('B4 — 여몽 경로A(20일선 돌파+신고가)', uj.yeomongA));
+    H.push(evRow('B3 — C4 가격 대리(-30% 낙폭 후 20일선 회복 · 재무 필터 미적용)', uj.c4));
+    if (uj.c3 && uj.c3.skipped) H.push(`<p class="muted">C3 미실행: ${esc(uj.c3.reason)}</p>`);
   }
   H.push('<p><a href="/">군영 현황판으로</a></p></main></body></html>');
   return H.join('\n');
