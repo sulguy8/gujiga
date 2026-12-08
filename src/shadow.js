@@ -479,8 +479,22 @@ async function buildCouncilAgendas(date, opts) {
       // 돌아 일반 종목 판정이 Aside(160봉 공급)와 다른 규칙이 된다 — 미만이면 생략(기존 값 유지).
       if (useB7 && bars.length >= 60) {
         try {
-          const cs = chartScore.analyze(bars, null);
-          if (cs.score >= 4 && cs.filters.length === 0) basis.push(`B7 차트 ${cs.score}점`);
+          // 지수 등락 공급(지령 026 C1 — 상대강도 ±1점 오차 해소): 기준선 원장의 KODEX 전일 등락을
+          // 시장 대리로 쓴다(코스피·코스닥 구분 없는 근사 — 표기로 명시).
+          let mkt = null;
+          try {
+            const bRows = benchmark.readRows(opts).filter((r) => !r.missing && r.kodex_close != null);
+            // 날짜 정합(군사 검토 12/8): 기준선 마지막 날짜가 종목 봉 마지막 날짜와 같을 때만 공급 —
+            // 지각 실행·결측일 뒤엔 서로 다른 날의 등락 비교가 되므로 공급하지 않는다(±1 오차 감수).
+            const lastBarDate = bars[bars.length - 1].date;
+            if (bRows.length >= 2 && bRows[bRows.length - 1].date === lastBarDate) {
+              const a = bRows[bRows.length - 2].kodex_close;
+              const b = bRows[bRows.length - 1].kodex_close;
+              mkt = { idx: 'KODEX200(대리)', chg: Math.round(((b / a) - 1) * 1000) / 10 };
+            }
+          } catch (e2) { /* 기준선 결손 — 상대강도 없이 채점(±1 오차 감수) */ }
+          const cs = chartScore.analyze(bars, mkt);
+          if (cs.score >= 4 && cs.filters.length === 0) basis.push(`B7 차트 ${cs.score}점${mkt ? '' : '(상대강도 제외)'}`);
         } catch (e) { /* 채점 실패 — 그 규칙만 생략 */ }
       }
       if (useB7 && bars.length < 60 && !useC4) continue; // B7 전용 성이 봉 부족 — 판정 보류(기존 값 유지)
@@ -812,12 +826,20 @@ async function runOnce(opts) {
     const c = await gunshi.morningCouncil(Object.assign({}, opts, { councilAgendas }));
     const sox = c.collected.judgeInputs.us_summary && c.collected.judgeInputs.us_summary.sox;
     updateSoxWindow(sox, date, opts);
+    // 지각 실행 표시(지령 026 C2): PC 늦게 켬 등으로 08:31 회차를 따라잡아 실행한 경우
+    // 잡 로그('late')만이 아니라 보고 파일·알림에도 드러낸다(따라잡기 자체는 종전 동작).
+    const lateRun = minutes > toMin('08:36');
+    if (lateRun) {
+      const hh = String(Math.floor(minutes / 60)).padStart(2, '0');
+      const mm = String(minutes % 60).padStart(2, '0');
+      try { fs.appendFileSync(c.reportFile, `\n> 지각 실행 ${hh}:${mm} — 08:31 회차 지연 실행(원인 중립 표기 — 기동 지연·Aside 대기 등). 시세·판정은 실행 시점 기준.\n`, 'utf8'); } catch (e) { /* 표시 실패 — 잡 로그 late로 충분 */ }
+    }
     await send(opts, {
-      kind: 'council', title: '아침 군의(그림자)',
+      kind: 'council', title: lateRun ? '아침 군의(그림자 — 지각 실행)' : '아침 군의(그림자)',
       body: c.report.split('\n').slice(0, 2).join(' / '),
       fields: { stage: c.judgment.stage, weather: c.judgment.weather },
     });
-    logJob(minutes > toMin('08:36') ? 'late' : 'run', 'council_0831', date, opts, { file: c.reportFile });
+    logJob(lateRun ? 'late' : 'run', 'council_0831', date, opts, { file: c.reportFile });
     ran.push('council_0831');
   }
 

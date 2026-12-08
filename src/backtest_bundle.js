@@ -82,6 +82,16 @@ function coreCompare(opts) {
   };
 
   const results = {};
+  const curves = {}; // 혼합안(지령 026 B1) 계산용 자본곡선 보존
+  const years = (kodexBars.length - 1) / 252; // 거래일수 기반(연도 문자열 뺄셈은 과대 — 군사 검토 12/7)
+  const dvIdx = dates.findIndex((x) => x > designTo);
+  const statsOf = (equity, extra) => Object.assign({
+    totalPct: r2((equity[equity.length - 1] - 1) * 100),
+    cagrPct: r2((Math.pow(equity[equity.length - 1], 1 / years) - 1) * 100),
+    designPct: dvIdx > 0 ? r2((equity[dvIdx - 1] - 1) * 100) : null,
+    validPct: dvIdx > 0 ? r2((equity[equity.length - 1] / equity[dvIdx - 1] - 1) * 100) : null,
+    yearly: yearlyFromEquity(dates, equity),
+  }, curveStats(equity), extra || {});
   for (const key of ['hold', 'signal', 'ma20']) {
     let cash = 1, units = 0, switches = 0;
     const equity = [1];
@@ -97,17 +107,15 @@ function coreCompare(opts) {
       }
       equity.push(cash + units * kodexBars[d].close);
     }
-    const stats = curveStats(equity);
-    const years = (kodexBars.length - 1) / 252; // 거래일수 기반(연도 문자열 뺄셈은 과대 — 군사 검토 12/7)
-    const dvIdx = dates.findIndex((x) => x > designTo);
-    results[key] = Object.assign({
-      totalPct: r2((equity[equity.length - 1] - 1) * 100),
-      cagrPct: r2((Math.pow(equity[equity.length - 1], 1 / years) - 1) * 100),
-      switches,
-      designPct: dvIdx > 0 ? r2((equity[dvIdx - 1] - 1) * 100) : null,
-      validPct: dvIdx > 0 ? r2((equity[equity.length - 1] / equity[dvIdx - 1] - 1) * 100) : null,
-      yearly: yearlyFromEquity(dates, equity),
-    }, stats);
+    curves[key] = equity;
+    results[key] = statsOf(equity, { switches });
+  }
+
+  // 혼합안(지령 026 B1): 자본을 두 주머니로 갈라 각각 독립 복리 — 재조정(리밸런싱) 없음.
+  // mixNN = 보유 NN% + 신호등 필터 (100-NN)%.
+  for (const [key, w] of [['mix50', 0.5], ['mix30', 0.3], ['mix70', 0.7]]) {
+    const equity = curves.hold.map((h, i) => w * h + (1 - w) * curves.signal[i]);
+    results[key] = statsOf(equity, { weights: `보유 ${Math.round(w * 100)}% + 신호등 ${Math.round((1 - w) * 100)}%`, note: '재조정 없음(두 주머니 독립 복리)' });
   }
 
   // dca: 매월 첫 거래일 시가에 1단위 투입(금액가중 — 다른 셋과 직접 비교 불가, 주석 표시)
