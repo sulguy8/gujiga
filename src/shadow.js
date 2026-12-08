@@ -38,6 +38,7 @@ const benchmark = require('./benchmark');
 const kodexBand = require('./kodex_band');
 const proximity = require('./proximity');
 const chartScore = require('./chart_score');
+const scoutCorps = require('./scout_corps');
 const retreat = require('./retreat');
 const backup = require('./backup');
 const nation = require('./nation');
@@ -694,6 +695,18 @@ async function watchSorties(date, opts) {
           source: 'sortie_watch',
         }, opts);
         if (acct === 'paper') mockChanged = true;
+      }
+      // 정찰 측정(지령 026 D — 군사 검토 12/8): 관문 1분 감시 창을 넘긴 매복 체결도
+      // 그림자가 scout_ledger에 기록(멱등 — 관문 선기록과 겹쳐도 이중 계수 없음).
+      // scout_corps는 주문 경로 아님(장부 모듈) — 모듈 경계(TST-017) 위반 아님.
+      if (base.order_type === 'scout') {
+        try {
+          scoutCorps.recordFill({
+            unit_id: base.draft_id || f.odno, date, symbol: f.symbol || base.symbol, side: 'buy',
+            limit_price: base.price, fill_price: f.avgFill != null ? f.avgFill : null,
+            filled_qty: f.filled, broker_order_no: f.odno,
+          }, opts);
+        } catch (e) { /* 측정 기록 실패는 출병 반영을 막지 않는다 */ }
       }
       if (!positions.some((p) => p.account_type === acctType && p.broker_order_no === f.odno)) {
         positions.push({

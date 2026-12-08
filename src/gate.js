@@ -25,6 +25,7 @@ const paths = require('./paths');
 const orderDraft = require('./order_draft');
 const generalRank = require('./general_rank');
 const probation = require('./probation');
+const scoutCorps = require('./scout_corps');
 const { kstParts } = require('./kst');
 
 const DEFAULT_GATE_CONFIG = path.join(__dirname, '..', 'config', 'gate.json');
@@ -188,6 +189,12 @@ async function runChecks(draft, env, api, opts) {
     // 매도는 제외(회군 보장) — 이 블록이 실전 '매수'만이라 자동 충족.
     const prob = probation.draftBlock(draft, opts);
     if (prob.blocked) return { reason: 'probation_rule', detail: { ids: prob.ids, note: '수습 규칙 근거 — 백테스트/모의 5거래일 + 군주 승인으로 해제' } };
+  }
+  // ④-정찰(지령 026 D): scout 출사표 매수 추가 제한 — 기본 꺼짐(전부 차단), 켜져도
+  // 동시 2부대·1주·근거 1개·버림 전술 금지·분기 손실 한도. 매도는 미적용(회군 보장).
+  if (isBuy && draft.order_type === 'scout') {
+    const sc = scoutCorps.checkBuy(draft, today, opts);
+    if (sc.blocked) return { reason: sc.reason, detail: sc.detail };
   }
   if (!Number.isInteger(draft.price) || draft.price <= 0) return { reason: 'market_order', detail: {} };
 
@@ -412,7 +419,8 @@ async function submit(draft, opts) {
   const baseRow = {
     draft_id: draft.id || null,
     account_type: draft.account_type, nation: draft.nation || null,
-    symbol: draft.symbol, side: draft.side, order_type: 'limit',
+    // order_type: 주문 방식은 전부 지정가 — scout(정찰대)만 유형 표시(지령 026 D, 장부 사후 분리·배선 식별용)
+    symbol: draft.symbol, side: draft.side, order_type: draft.order_type === 'scout' ? 'scout' : 'limit',
     price: draft.price, qty: draft.qty, amount: (draft.qty || 0) * (draft.price || 0),
     // 출사표 핵심 필드 — 나중 체결(매복) 시 그림자가 positions를 복원할 근거(매수 자동 반영)
     stop_price: draft.stop_price != null ? draft.stop_price : null,
@@ -443,6 +451,7 @@ async function submit(draft, opts) {
 
   // 통과 → 전송(실전은 어댑터 비활성(TSK-012 전)이라 여기서 거부됨 — 전송 0 유지)
   let res;
+  const orderT0 = Date.now(); // 정찰 측정(지령 026 D): 주문 응답 시간
   try {
     res = await api.order(draft.side, draft.symbol, draft.qty, draft.price);
   } catch (e) {
@@ -473,6 +482,17 @@ async function submit(draft, opts) {
     detail: { fill_async: true },
   }), opts);
 
+  // 정찰 측정 자동 기록(지령 026 D 4항): 접수 — 응답 시간·지정가. 실험 장부 분리(scout_ledger).
+  if (draft.order_type === 'scout') {
+    try {
+      scoutCorps.recordOrder({
+        unit_id: draft.id || res.odno, date: today, symbol: draft.symbol, side: draft.side,
+        limit_price: draft.price, qty: draft.qty, response_ms: Date.now() - orderT0,
+        broker_order_no: res.odno || null,
+      }, opts);
+    } catch (e) { /* 측정 기록 실패는 주문을 막지 않는다 */ }
+  }
+
   // 체결조회(10초 간격 최대 1분 — ARC-003)는 응답 '뒤' 비동기 — 응답을 쥐고 있던 73초 사고(12/2)의 수술점.
   // 체결 도달 시 filled/partial/cancelled 행을 '추가'(2행 패턴 — watchSorties와 동일, 소비자는 filled만 집계).
   // 멱등: 같은 (계좌, 주문번호)의 체결 행이 이미 있으면(watchSorties 선기록) 생략. 실패는 삼키고 상태만 반환.
@@ -491,6 +511,16 @@ async function submit(draft, opts) {
             detail: fill.row ? { filled: fill.row.filled, remain: fill.row.remain, avgFill: fill.row.avgFill } : {},
             source: 'gate_fill_async',
           }), opts);
+          // 정찰 측정 자동 기록(지령 026 D 4항): 체결 — 지정가 대비 체결가(미끄러짐)
+          if (draft.order_type === 'scout' && (fill.status === 'filled' || fill.status === 'partial') && fill.row) {
+            try {
+              scoutCorps.recordFill({
+                unit_id: draft.id || res.odno, date: today, symbol: draft.symbol, side: draft.side,
+                limit_price: draft.price, fill_price: fill.row.avgFill != null ? fill.row.avgFill : null,
+                filled_qty: fill.row.filled != null ? fill.row.filled : null, broker_order_no: res.odno || null,
+              }, opts);
+            } catch (e) { /* 측정 기록 실패는 체결 감시를 막지 않는다 */ }
+          }
         }
       }
       return fill;

@@ -1,0 +1,11 @@
+{
+  "_comment": "정찰대 제도(지령 026 D — 12/8 군주 상책). active:false = 꺼짐(scout 매수 전부 차단, 매도는 통과). 발효는 12/10 분기 회의 승인 뒤 true로 — 커밋으로 추적. 분기 실현 손익 -20,000원 도달 시 그 분기 scout 매수 차단. banned_rules = 백테스트 결론 '버림' 전술. loss_gross:true면 이익 상쇄 없이 총손실 기준(분기 회의 선택지).",
+  "active": false,
+  "max_units": 2,
+  "per_unit_qty": 1,
+  "quarter_loss_limit_won": 20000,
+  "banned_rules": [
+    "RULE-VANGUARD-JANGRYO"
+  ],
+  "loss_gross": false
+}
