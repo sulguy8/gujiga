@@ -68,6 +68,7 @@ function asideDraft(env, side, symbol, qty, price, opt) {
     // 표시가 여기서 끊기면 관문 probation_rule이 발동하지 못한다.
     vanguard: opt.vanguard === true ? true : undefined,
     rule_basis: Array.isArray(opt.rule_basis) ? opt.rule_basis : undefined,
+    order_type: opt.order_type === 'scout' ? 'scout' : undefined, // 정찰대 표시 통과(지령 026 D)
     user_confirmed: opt.confirmed === true,
     created_by: 'aside_chat',
     reason: opt.reason,

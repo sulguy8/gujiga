@@ -69,6 +69,8 @@ function buildRow(ai, now, createdBy) {
     // 관문 probation_rule 차단이 공회전한다. 단순 보존 — 강제 불변식과 무관.
     vanguard: ai.vanguard === true ? true : undefined,
     rule_basis: Array.isArray(ai.rule_basis) ? ai.rule_basis : undefined,
+    // 정찰대 표시(지령 026 D — 같은 교훈): scout 유형이 경로에서 유실되면 scout 제한이 공회전.
+    order_type: ai.order_type === 'scout' ? 'scout' : undefined,
     breach_date: ai.breach_date || null,
     created_at: now,
   };

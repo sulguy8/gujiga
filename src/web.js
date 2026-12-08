@@ -129,6 +129,13 @@ function render(data, opts2, extras) {
     H.push(`<span class="chip">${esc(terms.TERMS.no_snapshot)}</span>`);
   }
   if (extras.gateOpen != null) H.push(`<span class="chip">${extras.gateOpen ? esc(terms.TERMS.gate_open) : esc(terms.TERMS.gate_closed)}</span>`);
+  // 정찰대(지령 026 D): 꺼짐이면 상태만, 켜지면 분기 예산 잔여·부대 수
+  if (extras.scout) {
+    const sc = extras.scout;
+    H.push(sc.active
+      ? `<span class="chip">정찰대 <b>${won(sc.left_won)}원</b> 남음(${sc.quarter}) · ${sc.open_units}/${sc.max_units}부대</span>`
+      : '<span class="chip">정찰대 꺼짐(분기 회의 승인 대기)</span>');
+  }
   H.push('</div>');
 
   // 3) 삼국 정립(나라 카드 3장) — 데이터는 extras.nations(렌더 호출부에서 computeLedger)
@@ -312,6 +319,11 @@ async function homeExtras(opts) {
     req.on('timeout', () => { req.destroy(); resolve(false); });
     req.on('error', () => resolve(false));
   });
+  try { // 정찰 예산(지령 026 D) — 꺼짐이어도 상태 칩은 보여준다
+    const scoutCorps = require('./scout_corps');
+    const today = (opts && opts.today) || new Date().toISOString().slice(0, 10);
+    extras.scout = scoutCorps.budget(today, opts);
+  } catch (e) { /* 정찰 장부 없음 — 칩 생략 */ }
   return extras;
 }
 
