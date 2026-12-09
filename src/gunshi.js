@@ -14,6 +14,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
+const http = require('node:http');
 
 const market = require('./market');
 const proximity = require('./proximity');
@@ -26,6 +27,7 @@ const { kstParts } = require('./kst');
 const council = require('./council');
 const probation = require('./probation');
 const vanguardPolicy = require('./vanguard_policy');
+const corePlan = require('./core_plan');
 
 // ---------- 숫자 검증기 ----------
 // 입력(판정값·스냅샷)에 있는 숫자만 출력에 허용한다.
@@ -102,6 +104,42 @@ function vanguardCouncilLines(councilResult, agendas, policy) {
   return out;
 }
 
+// 기동 명령 문구(지령 027 D — 통일 상수): 군의 [정지] 줄·안내가 모두 이 문구를 쓴다
+const START_CMD = 'cd C:\\workspace\\gujiga; npm start; npm run status';
+
+// 관문·현황판 생존 점검(루프백 /ping·/ 1초). 반환: 꺼진 서비스 이름 배열.
+// 포트는 config가 정본(기본 48910·48900). 테스트는 opts.servicePorts로 주입.
+function pingPort(port, pathName) {
+  return new Promise((resolve) => {
+    const req = http.get({ host: '127.0.0.1', port, path: pathName, timeout: 1000 }, (res) => {
+      res.resume();
+      // '응답 수신 = 생존'(상태코드 무관 — 군사 지적 12/9): 현황판 '/'는 집계 실패 시 500이어도
+      // 프로세스는 떠 있는 것. [정지]는 '프로세스 꺼짐'만 알리는 표시다.
+      resolve(true);
+    });
+    req.on('timeout', () => { req.destroy(); resolve(false); });
+    req.on('error', () => resolve(false));
+  });
+}
+function readPort(file, fallback) {
+  try {
+    const cfg = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'config', file), 'utf8'));
+    return cfg.port != null ? cfg.port : fallback;
+  } catch (e) {
+    return fallback;
+  }
+}
+async function checkServicesDown(opts) {
+  if (opts && opts.skipServiceCheck) return [];
+  const ports = (opts && opts.servicePorts) || { gate: readPort('gatekeeper.json', 48910), dash: readPort('web.json', 48900) };
+  // 병렬 점검(군사 지적 12/9) — 최악 지연 2초 → 1초
+  const [gateUp, dashUp] = await Promise.all([pingPort(ports.gate, '/ping'), pingPort(ports.dash, '/')]);
+  const down = [];
+  if (!gateUp) down.push('관문');
+  if (!dashUp) down.push('현황판');
+  return down;
+}
+
 const WEATHER_KO = { defense: '방어', attack: '공격', neutral: '중립' };
 const STAGE_KO = { wait: '대기', s1: '1차', s2: '2차', s3: '3차', halt: '중단' };
 
@@ -173,8 +211,17 @@ async function morningCouncil(opts) {
   const action = judge.canSortieChok(j) || j.stage === 'halt' ? '[액션 필요]' : '[계획 유지]';
 
   const L = [];
+  // [정지] 머리줄(지령 027 D): 관문·현황판이 꺼져 있으면 보고 '첫 줄'에 기동 명령과 함께.
+  // 점검은 루프백 /ping 1초 — 실패·타임아웃 = 꺼짐. 포트는 각 config가 정본.
+  const down = await checkServicesDown(opts);
+  if (down.length > 0) {
+    L.push(`[정지] ${down.join('·')} 꺼짐 - 기동: ${START_CMD}`);
+  }
   L.push(`${action} 모드 ${mode} · 날씨 ${WEATHER_KO[j.weather]}`);
   L.push(`재진입 신호등 ${onN}/6 → ${STAGE_KO[j.stage]}`);
+  // 코어 몫(지령 027 C): config/core.json mode가 off가 아니면 별도 줄 — 신호등 출사표와 분리 표기
+  const coreLine = corePlan.adviceLine(onN, opts);
+  if (coreLine) L.push(coreLine);
   if (marketLines) L.push(...marketLines);
   else L.push('밤사이 해석 생략(군사 부재·숫자 불일치) — 숫자만 보고');
   for (const s of j.signals) L.push(`신호 ${s.no} ${s.on ? '켜짐' : '꺼짐'} · ${s.basis}`);
@@ -369,4 +416,4 @@ async function insight(decision, strategistOpts, opts) {
   return d;
 }
 
-module.exports = { morningCouncil, draftFromSignal, advise, insight, verifyNumbers, vanguardCouncilLines };
+module.exports = { morningCouncil, draftFromSignal, advise, insight, verifyNumbers, vanguardCouncilLines, checkServicesDown, START_CMD };

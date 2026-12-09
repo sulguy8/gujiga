@@ -1,0 +1,50 @@
+'use strict';
+
+// 코어(핵심 보유) 계획 (지령 027 C — 12/10 분기 회의 결정 즉시 반영 준비)
+//
+// 한 줄 요약: 분기 회의에서 '핵심 보유 방식'이 정해지면 config/core.json 값만 바꿔
+// 군의 계책에 코어 몫 줄이 별도로 나오게 한다. 기본 off(줄 없음).
+//
+// mode: off(없음) / hold(그냥 보유) / mix(보유+신호등 혼합 — mix_ratio는 보유 몫 %)
+//       / signal(신호등 4/6 충족일만 보유). 근거: 지령 026 B1 백테스트(bundle.json core 표).
+// 분리 원칙(지령 027 C2): 코어 출사표는 기존 신호등 출사표와 장부·채점을 분리 —
+// order_draft에 core:true 표시, 기록은 core_ledger(채점·논공과 무관). 실제 출사표
+// 생성 배선은 발효(mode 설정) 후 다음 지령 — 지금은 계책 표시·설정·장부 API까지.
+
+const fs = require('node:fs');
+const path = require('node:path');
+const crypto = require('node:crypto');
+const ledger = require('./ledger');
+
+const CONFIG_PATH = path.join(__dirname, '..', 'config', 'core.json');
+const DEFAULTS = { mode: 'off', mix_ratio: 50, budget_won: 0 };
+
+function config(opts) {
+  let cfg = opts && opts.coreConfig;
+  if (!cfg) {
+    try { cfg = JSON.parse(fs.readFileSync(CONFIG_PATH, 'utf8')); } catch (e) { cfg = {}; }
+  }
+  return Object.assign({}, DEFAULTS, cfg);
+}
+
+const won = (n) => Number(n || 0).toLocaleString('ko-KR');
+
+// 군의 계책 줄. signalsOn: 오늘 켜진 신호 수(0~6). mode off면 null(줄 없음).
+function adviceLine(signalsOn, opts) {
+  const c = config(opts);
+  if (c.mode === 'off') return null;
+  const sigAction = signalsOn >= 4 ? '보유' : '현금 대기';
+  let body;
+  if (c.mode === 'hold') body = '코어(그냥 보유): 전량 보유 유지';
+  else if (c.mode === 'signal') body = `코어(신호등만): 신호 ${signalsOn}/6 → ${sigAction}`;
+  else if (c.mode === 'mix') body = `코어(혼합 ${c.mix_ratio}/${100 - c.mix_ratio}): 보유 몫 유지 · 신호등 몫 신호 ${signalsOn}/6 → ${sigAction}`;
+  else return null; // 알 수 없는 mode — 줄 생략(보수)
+  return `${body} - 예산 ${won(c.budget_won)}원 (코어 몫 - 신호등 출사표와 장부·채점 분리)`;
+}
+
+// 코어 장부(분리 원칙) — 발효 후 출사표·체결 기록용 API. 채점·논공 집계는 이 장부를 읽지 않는다.
+function record(row, opts) {
+  ledger.append('core_ledger', Object.assign({ id: crypto.randomUUID(), created_at: new Date().toISOString() }, row), opts);
+}
+
+module.exports = { config, adviceLine, record, DEFAULTS };

@@ -412,7 +412,10 @@ async function submit(draft, opts) {
     // 실전 전송은 경로별 정책(기본 거부) — 허용 경로가 아니면 어댑터 주문이 비활성으로 거부한다.
     api = await makeAdapter(env, opts, env === 'real' && realOrderAllowed(draft, opts));
   } catch (e) {
-    return { ok: false, error: e.message };
+    // dry-run(지령 027 B)은 키·어댑터 없이도 검사를 돈다 — 잔고 의존 검사(oversell 등)는
+    // '조회 실패' 경로로 빠진다(매도는 통과 설계). 매수 dry-run은 잔고 검사가 보수 차단될 수 있음.
+    if (!!opts.dryRun) api = null;
+    else return { ok: false, error: e.message };
   }
 
   const block = await runChecks(draft, env, api, opts);
@@ -432,10 +435,20 @@ async function submit(draft, opts) {
   };
   if (block) {
     logOrder(Object.assign({}, baseRow, {
-      status: 'blocked', block_reason: block.reason, detail: block.detail,
+      status: 'blocked', block_reason: block.reason, detail: Object.assign({}, block.detail, !!opts.dryRun ? { dry_run: true } : null),
       broker_order_no: null, filled_at: null,
     }), opts);
-    return { ok: false, blocked: true, reason: block.reason, detail: block.detail, error: `관문 차단(${block.reason})` };
+    return { ok: false, blocked: true, dryRun: !!opts.dryRun || undefined, reason: block.reason, detail: block.detail, error: `관문 차단(${block.reason})` };
+  }
+
+  // dry-run(지령 027 B): 7단계 검사 '통과'까지만 — 전송 0. 장부엔 dryrun_pass로 남겨
+  // 점검 증적을 보존한다(submitted와 혼동 없음 — 체결 감시·watchSorties는 submitted만 본다).
+  if (!!opts.dryRun) {
+    logOrder(Object.assign({}, baseRow, {
+      status: 'dryrun_pass', block_reason: null, broker_order_no: null, filled_at: null,
+      detail: { note: '검사 통과 - 전송 안 함(dry-run)' },
+    }), opts);
+    return { ok: true, dryRun: true, sent: false, note: '7단계 검사 통과 - 전송 안 함' };
   }
 
   // 경로 상한(지령 022): 검사 단계에서 상한을 넘겼으면 '전송 전' 안전 중단 — KIS 미전송이므로

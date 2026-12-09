@@ -175,6 +175,9 @@ async function boot() {
     naverBase: 'http://127.0.0.1:1', // intraday 결측 허용
     now: '2026-11-25T08:30:30+09:00',
     strategistOpts: stratOpts('counsel_ok'),
+    // [정지] 머리줄 점검 끔(지령 027 D) — 이 스위트는 보고 형식 회귀용이라 실행 PC의
+    // 관문·현황판 생존 여부에 좌우되면 안 된다(군사 지적 12/9). [정지] 검증은 prep027이 담당.
+    skipServiceCheck: true,
   };
   return { dir, kisSrv, fakeCli, opts, stratOpts };
 }
