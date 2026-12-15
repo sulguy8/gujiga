@@ -71,6 +71,10 @@ function buildRow(ai, now, createdBy) {
     rule_basis: Array.isArray(ai.rule_basis) ? ai.rule_basis : undefined,
     // 정찰대 표시(지령 026 D — 같은 교훈): scout 유형이 경로에서 유실되면 scout 제한이 공회전.
     order_type: ai.order_type === 'scout' ? 'scout' : undefined,
+    // 책사 부대 표시(지령 031 B3 — 같은 교훈): corps가 유실되면 실전 차단·예산 검사가 공회전.
+    corps: typeof ai.corps === 'string' ? ai.corps : undefined,
+    qty: Number.isInteger(ai.qty) ? ai.qty : undefined,
+    price: Number.isFinite(ai.price) ? ai.price : undefined,
     breach_date: ai.breach_date || null,
     created_at: now,
   };

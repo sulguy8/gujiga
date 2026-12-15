@@ -39,6 +39,7 @@ const kodexBand = require('./kodex_band');
 const proximity = require('./proximity');
 const chartScore = require('./chart_score');
 const scoutCorps = require('./scout_corps');
+const decisionClass = require('./decision_class');
 const retreat = require('./retreat');
 const backup = require('./backup');
 const nation = require('./nation');
@@ -327,7 +328,7 @@ async function watchRetreats(date, opts) {
   let changed = false;
   for (const p of positions) {
     // fills는 모의 체결조회 — 실전 보유를 모의 매도로 닫는 오매칭 방지(군사 지적 2026-11-26).
-    // 실전 회군 자동 감지는 미구현(한계 — TSK-024 카드 명기), 실전 매도는 수동 반영.
+    // 실전 매도는 아래 별도 블록(watchRealRetreats — 지령 031 C)이 fillsReal로 처리한다.
     if (p.status !== 'open' || p.account_type !== 'paper') continue;
     const fill = fillsRows.find((f) => f.symbol && f.symbol === p.symbol && f.side === 'sell' && f.remain === 0 && f.filled >= p.qty);
     if (!fill) continue;
@@ -335,6 +336,12 @@ async function watchRetreats(date, opts) {
     p.closed_at = new Date().toISOString();
     p.closed_reason = 'sell_filled';
     changed = true;
+    // 부대 청산 기록(지령 031 B3 — 군사 심각 4): 손익·수익률 = 채점(performance)의 원천. 멱등.
+    if (p.corps) {
+      try {
+        advisorCorps.recordClose({ advisor: p.corps, unit_trade_id: p.corps_unit || p.broker_order_no, date, symbol: p.symbol, realized_pnl: Math.round((fill.avgFill - p.avg_price) * p.qty), ret_pct: Math.round(((fill.avgFill / p.avg_price) - 1) * 1000) / 10, stop_followed: null }, opts);
+      } catch (e) { /* 부대 기록 실패는 회군을 막지 않는다 */ }
+    }
     await retreat.closeTrade({
       account_type: p.account_type, symbol: p.symbol, trade_date: date,
       pnl: Math.round((fill.avgFill - p.avg_price) * p.qty),
@@ -345,6 +352,50 @@ async function watchRetreats(date, opts) {
       shadow: true, // 그림자: 기록만(captive 미반영)
       note: `매도 체결 회군(${fill.avgFill}원 × ${p.qty})`,
     }, opts);
+  }
+  if (changed) state.write('positions', positions, opts);
+}
+
+// --- 실전 깃발 매도 인지(지령 031 C) ---
+// Aside 군의가 매일 걸어 두는 깃발 지정가 매도(군주 상시 승인)가 체결되면 '우리가 모르는 주문'이
+// 아니라 '인지된 외부 회군'으로 처리한다: 포지션 close + trade_result 기록(기록만 — captive는
+// 군주 확인 흐름 유지) + [정보] 알림. gujiga는 이 매도를 직접 내지 않는다(중복 주문 방지 —
+// 깃발 도달은 보고뿐, 자동 매도 경로 없음).
+async function watchRealRetreats(date, opts) {
+  if (!opts.providers || !opts.providers.fillsReal) return;
+  let fillsRows;
+  try {
+    fillsRows = opts.providers.fillsReal(date.replace(/-/g, ''));
+  } catch (e) {
+    return; // 체결조회 실패 — 다음 틱 재시도
+  }
+  if (!Array.isArray(fillsRows) || fillsRows.length === 0) return;
+  const positions = state.read('positions', opts) || [];
+  let changed = false;
+  for (const p of positions) {
+    if (p.status !== 'open' || p.account_type !== 'real') continue;
+    const fill = fillsRows.find((f) => f.symbol && f.symbol === p.symbol && f.side === 'sell' && f.remain === 0 && f.filled >= p.qty);
+    if (!fill) continue;
+    const isFlag = p.target_price != null && fill.avgFill >= p.target_price * 0.995; // 깃발가(±0.5%) 매도 = Aside 상시 주문
+    p.status = 'closed';
+    p.closed_at = new Date().toISOString();
+    p.closed_reason = isFlag ? 'flag_filled_external' : 'sell_filled_external';
+    changed = true;
+    await retreat.closeTrade({
+      account_type: 'real', symbol: p.symbol, trade_date: date,
+      pnl: Math.round((fill.avgFill - p.avg_price) * p.qty),
+      hypothesis_ids: p.hypothesis_ids || [],
+      wall_deadline_respected: date <= p.deadline,
+      violation_count: 0,
+      close_key: `real:${fill.odno}`, // 모의와 주문번호 공간 겹침 방지(군사 권고 6)
+      shadow: true, // 기록만 — 실전 captive 반영은 군주 확인 흐름(기존 원칙 유지)
+      note: isFlag ? `깃발 매도 체결(Aside 상시 주문 — 인지 처리, ${fill.avgFill}원 × ${p.qty})` : `외부 매도 체결(${fill.avgFill}원 × ${p.qty}) — 출처 확인 권장`,
+    }, opts);
+    await send(opts, {
+      kind: 'retreat_external',
+      title: `${decisionClass.prefix('scout_report')} 실전 매도 체결 인지`,
+      body: `${p.symbol} ${fill.avgFill}원 × ${p.qty} — ${isFlag ? '깃발 매도(Aside 상시 주문)' : '외부 매도(출처 확인)'}`,
+    });
   }
   if (changed) state.write('positions', positions, opts);
 }
@@ -699,6 +750,12 @@ async function watchSorties(date, opts) {
       // 정찰 측정(지령 026 D — 군사 검토 12/8): 관문 1분 감시 창을 넘긴 매복 체결도
       // 그림자가 scout_ledger에 기록(멱등 — 관문 선기록과 겹쳐도 이중 계수 없음).
       // scout_corps는 주문 경로 아님(장부 모듈) — 모듈 경계(TST-017) 위반 아님.
+      // 부대 체결 기록(지령 031 B3 — 군사 심각 4): 멱등(advisor_corps가 unit 중복 생략)
+      if (base.corps) {
+        try {
+          advisorCorps.recordFill({ advisor: base.corps, unit_trade_id: base.draft_id || f.odno, date, symbol: f.symbol || base.symbol, qty: f.filled, fill_price: f.avgFill != null ? f.avgFill : base.price, broker_order_no: f.odno }, opts);
+        } catch (e) { /* 부대 기록 실패는 출병 반영을 막지 않는다 */ }
+      }
       if (base.order_type === 'scout') {
         try {
           scoutCorps.recordFill({
@@ -716,6 +773,7 @@ async function watchSorties(date, opts) {
           stop_price: base.stop_price != null ? base.stop_price : null,
           target_price: base.target_price != null ? base.target_price : null,
           deadline: base.deadline || null, hypothesis_ids: base.hypothesis_ids || [],
+          corps: base.corps || undefined, corps_unit: base.corps ? (base.draft_id || f.odno) : undefined, // 부대 귀속(지령 031)
           status: 'open', opened_at: new Date().toISOString(), broker_order_no: f.odno,
         });
         posChanged = true;
@@ -848,7 +906,8 @@ async function runOnce(opts) {
       try { fs.appendFileSync(c.reportFile, `\n> 지각 실행 ${hh}:${mm} — 08:31 회차 지연 실행(원인 중립 표기 — 기동 지연·Aside 대기 등). 시세·판정은 실행 시점 기준.\n`, 'utf8'); } catch (e) { /* 표시 실패 — 잡 로그 late로 충분 */ }
     }
     await send(opts, {
-      kind: 'council', title: lateRun ? '아침 군의(그림자 — 지각 실행)' : '아침 군의(그림자)',
+      // 결정/정보 접두(지령 031 B1): [액션 필요] 군의만 결정 — 그 외 군의는 정보
+      kind: 'council', title: decisionClass.prefix(c.report.includes('[액션 필요]') ? 'council_action' : 'council_info') + (lateRun ? ' 아침 군의(그림자 — 지각 실행)' : ' 아침 군의(그림자)'),
       body: c.report.split('\n').slice(0, 2).join(' / '),
       fields: { stage: c.judgment.stage, weather: c.judgment.weather },
     });
@@ -904,6 +963,7 @@ async function runOnce(opts) {
   if (minutes >= openMin && minutes <= closeMin + 30) {
     await watchSorties(date, opts);
     await watchRetreats(date, opts);
+    await watchRealRetreats(date, opts); // 실전 깃발 매도 인지(지령 031 C)
   }
 
   // 15:45 책사단 채점(TSK-026 / 지령 012): 5거래일 경과 의견 채점 → 관직 재계산 → 한목소리 경고
@@ -941,8 +1001,10 @@ async function runOnce(opts) {
     const councilSent = new Set(); // 같은 회차에 같은 심볼 보고 2건 — 안건 중복 방어(군사 지적)
     const hook = (e) => {
       if (e.kind === 'report') {
+        // 깃발 도달: 상시 매도 등록(positions.standing_sell — Aside가 매일 걺) 시에만 [정보](지령 031 B1)
+        const posHit = (state.read('positions', opts) || []).find((p2) => p2.symbol === e.symbol && p2.status === 'open');
         pending.push(send(opts, {
-          kind: 'scout', title: '척후 보고',
+          kind: 'scout', title: decisionClass.prefix(e.condition, { flagRuleRegistered: !!(posHit && posHit.standing_sell === true) }) + ' 척후 보고',
           body: `${e.symbol} ${e.condition} 현재가 ${e.price}`,
           fields: { symbol: e.symbol, condition: e.condition, price: e.price },
         }));
@@ -969,6 +1031,12 @@ async function runOnce(opts) {
           );
         })());
         if (e.condition === 'stop_approach' && e.line != null && e.price <= e.line) {
+          // 전략 변경 건의 = [결정] 알림(지령 031 B1 — 결정 3종 중 하나, 군사 권고 11)
+          pending.push(send(opts, {
+            kind: 'strategy_change',
+            title: decisionClass.prefix('strategy_change') + ' 전략 변경 건의(성벽 이탈)',
+            body: `${e.symbol} 현재가 ${e.price} — 성벽 ${e.line} 이탈, 건의는 군의 보고 참조`,
+          }));
           pending.push(gunshi.advise({ wall_breached: { symbol: e.symbol, close: e.price, stop: e.line } }, opts.strategistOpts));
         }
       } else if (e.kind === 'alert_lost') {
@@ -994,7 +1062,7 @@ async function runOnce(opts) {
         });
         for (const j of mini.judged) {
           const line = Object.entries(j.votes).map(([k, v]) => `${k} ${v}`).join(' · ');
-          pending.push(send(opts, { kind: 'mini_council', title: `약식 회의: ${j.code}`, body: `${line} → ${j.result}` }));
+          pending.push(send(opts, { kind: 'mini_council', title: decisionClass.prefix('mini_council') + ` 약식 회의: ${j.code}`, body: `${line} → ${j.result}` }));
         }
       } catch (e) {
         // 약식 회의 실패는 척후 본대를 막지 않는다(조용히 생략 — 공식 판정 아님)

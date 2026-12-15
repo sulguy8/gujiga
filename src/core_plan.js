@@ -47,4 +47,40 @@ function record(row, opts) {
   ledger.append('core_ledger', Object.assign({ id: crypto.randomUUID(), created_at: new Date().toISOString() }, row), opts);
 }
 
-module.exports = { config, adviceLine, record, DEFAULTS };
+// 코어 출사표 초안(지령 031 B2 — 12/15 분기 결정: 혼합 50/50, 예산 100,000원).
+// 규칙: 보유 몫 = 예산 × mix_ratio%(hold면 100%, signal이면 신호 4/6 충족일만 100%).
+// 분할 2회 이상 — 몫을 2트랜치로 나눔. 첫 진입은 '가격대 안'(band.low ≤ 현재가 ≤ band.high×1.02)
+// 에서만 초안 생성. 주문은 군주 '실행' 뒤에만(초안·표시까지가 코드 몫).
+// 반환: { lines:[계책 줄], draft:{...}|null } — draft는 1트랜치분(다음 트랜치는 체결 뒤).
+function draftPlan(inp, opts) {
+  const c = config(opts);
+  if (c.mode === 'off' || !(c.budget_won > 0)) return { lines: [], draft: null };
+  const { signalsOn, price, band } = inp; // band: {low, high} — KODEX 20일선 ±1%
+  const holdShare = c.mode === 'hold' ? 1 : c.mode === 'mix' ? c.mix_ratio / 100 : (signalsOn >= 4 ? 1 : 0);
+  const shareWon = Math.floor(c.budget_won * holdShare);
+  const tranche = Math.floor(shareWon / 2); // 분할 2회
+  const lines = [];
+  if (shareWon <= 0) {
+    lines.push(`코어 몫: 신호 ${signalsOn}/6 — 현금 대기(진입 몫 0원)`);
+    return { lines, draft: null };
+  }
+  // 이미 들어간 트랜치 수(core_ledger의 draft/fill 기록 기준 — 멱등은 호출자 몫 아님: 날짜별 1회 생성)
+  const inBand = price != null && band && band.low != null && price >= band.low && price <= band.high * 1.02;
+  const qty = price > 0 ? Math.floor(tranche / price) : 0;
+  if (!inBand) {
+    lines.push(`코어 몫 ${won(shareWon)}원(2분할 · 회당 ${won(tranche)}원): 가격대 밖 — 첫 진입 대기(현재가 ${price != null ? won(price) : '?'}원, 가격대 ${band && band.low != null ? won(band.low) + '~' + won(band.high) : '?'}원)`);
+    return { lines, draft: null };
+  }
+  if (qty < 1) {
+    lines.push(`코어 몫 ${won(shareWon)}원: 회당 ${won(tranche)}원으로 1주(현재가 ${won(price)}원) 미달 — 예산 부족(분할 불가), 군주 결정 필요`);
+    return { lines, draft: null };
+  }
+  const draft = {
+    core: true, symbol: (band && band.symbol) || '069500', side: 'buy', qty, price,
+    tranche_won: tranche, note: '코어 1차 분할(2분할 중) — 주문은 군주 실행 뒤',
+  };
+  lines.push(`코어 출사표 초안: ${draft.symbol} ${qty}주 지정가 ${won(price)}원(1차 분할, 회당 ${won(tranche)}원·총 몫 ${won(shareWon)}원) - 채택은 군주 (코어 몫 - 장부·채점 분리)`);
+  return { lines, draft };
+}
+
+module.exports = { config, adviceLine, draftPlan, record, DEFAULTS };

@@ -14,10 +14,10 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 
-// 승인 카드 상수(보고 027 10절 + REQ-042·ARC-003·ARC-010) — 보고 029에 같은 표.
+// 승인 카드 상수(보고 027 10절 + 029 + 031 추가분) — 보고 031 F절에 같은 표.
 const CARDS = {
-  draft: ['REQ-038', 'REQ-039', 'REQ-040', 'REQ-041', 'REQ-042', 'DAT-018', 'RET-001', 'RET-002'],
-  needs_review: ['REQ-001', 'REQ-028', 'REQ-032', 'REQ-033', 'ARC-003', 'ARC-010', 'DAT-014', 'DAT-016'],
+  draft: ['REQ-038', 'REQ-039', 'REQ-040', 'REQ-041', 'REQ-042', 'REQ-043', 'REQ-044', 'DAT-018', 'DAT-019', 'RET-001', 'RET-002'], // 031 추가: REQ-043(책사 부대)·REQ-044(결정 분류)·DAT-019(corps_ledger)
+  needs_review: ['REQ-001', 'REQ-027', 'REQ-028', 'REQ-032', 'REQ-033', 'ARC-003', 'ARC-010', 'DAT-014', 'DAT-016'], // 031 추가: REQ-027(출금 반영 보강)
   tasks: ['TSK-003', 'TSK-006', 'TSK-012', 'TSK-020', 'TSK-024', 'TSK-025', 'TSK-029', 'TSK-031', 'TSK-032'],
 };
 

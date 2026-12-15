@@ -25,7 +25,9 @@ const paths = require('./paths');
 const orderDraft = require('./order_draft');
 const generalRank = require('./general_rank');
 const probation = require('./probation');
+const benchmark = require('./benchmark');
 const scoutCorps = require('./scout_corps');
+const advisorCorps = require('./advisor_corps');
 const { kstParts } = require('./kst');
 
 const DEFAULT_GATE_CONFIG = path.join(__dirname, '..', 'config', 'gate.json');
@@ -106,6 +108,13 @@ function logOrder(row, opts) {
   ledger.append('order_log', Object.assign({ id: crypto.randomUUID(), created_at: new Date().toISOString() }, row), opts);
 }
 
+// 전일 날짜 문자열(하루 손실 입출금 보정용 — 지령 031 A)
+function prevDateStr(d) {
+  const t = new Date(`${d}T00:00:00`);
+  t.setDate(t.getDate() - 1);
+  return `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-${String(t.getDate()).padStart(2, '0')}`;
+}
+
 // --- 검사 7단계. 차단 시 {reason, detail} 반환, 통과 시 null ---
 async function runChecks(draft, env, api, opts) {
   const today = kstParts(opts.now || new Date()).date;
@@ -171,9 +180,20 @@ async function runChecks(draft, env, api, opts) {
     }
   }
 
+  // ②-부대(지령 031 B3): 책사 부대(corps) 출사표 — 모의 전용(실전 경로 미연결 보장),
+  // 세력전(nation) 밖 가상 분할이라 nation 면제, 부대당 1,000,000원 상한.
+  if (draft.corps) {
+    if (env === 'real') return { reason: 'corps_real_blocked', detail: { corps: draft.corps, note: '책사 부대는 모의 전용 — 실전 경로 미연결(028 설계)' } };
+    if (!advisorCorps.CORPS.includes(draft.corps)) return { reason: 'corps_unknown', detail: { corps: draft.corps, note: `병권 책사는 ${advisorCorps.CORPS.join('·')}` } };
+    if (isBuy) {
+      const amount0 = (draft.qty || 0) * (draft.price || 0);
+      const left = advisorCorps.unitBudgetLeft(draft.corps, opts);
+      if (amount0 > left) return { reason: 'corps_budget', detail: { corps: draft.corps, amount: amount0, left, note: '부대 예산(100만원) 잔여 초과' } };
+    }
+  }
   // ②-보강(TSK-023 / REQ-009 AC1): 모의 '매수'는 nation 필수 — 무소속 체결 0 보장.
-  // 매도는 제외(회군 보장 — 잔존 포지션 정리까지 막지 않는다).
-  if (env !== 'real' && isBuy && !['chok', 'wi', 'o'].includes(draft.nation)) {
+  // 매도는 제외(회군 보장 — 잔존 포지션 정리까지 막지 않는다). 책사 부대는 세력전 밖(면제).
+  if (env !== 'real' && isBuy && !draft.corps && !['chok', 'wi', 'o'].includes(draft.nation)) {
     return { reason: 'no_nation', detail: { nation: draft.nation || null, note: '모의 매수는 나라(촉·위·오) 귀속 필수' } };
   }
 
@@ -248,8 +268,11 @@ async function runChecks(draft, env, api, opts) {
         return { reason: 'no_snapshot', detail: { note: '잔고 조회 실패' } };
       }
     }
-    const diff = balance.total - snap.start_total_eval;
-    if (diff <= g.daily_loss_limit) return { reason: 'daily_loss', detail: { diff, limit: g.daily_loss_limit } };
+    // 입출금 보정(지령 031 A — 출금은 손실이 아니다): 당일 순입출금(benchmark_flows)을
+    // 총평가 변화에서 제거하고 손실 한도를 판정한다(출금 20만원이 손실 20만원으로 오인되던 구멍).
+    const flowsToday = benchmark.netFlows(opts, 'real', today) - benchmark.netFlows(opts, 'real', prevDateStr(today));
+    const diff = balance.total - snap.start_total_eval - flowsToday;
+    if (diff <= g.daily_loss_limit) return { reason: 'daily_loss', detail: { diff, flows_today: flowsToday, limit: g.daily_loss_limit } };
   }
 
   // ⑥ 군령 3종(매수만 — REQ-015)
@@ -430,6 +453,7 @@ async function submit(draft, opts) {
     target_price: draft.target_price != null ? draft.target_price : null,
     deadline: draft.deadline || null,
     hypothesis_ids: Array.isArray(draft.hypothesis_ids) ? draft.hypothesis_ids : null,
+    corps: typeof draft.corps === 'string' ? draft.corps : undefined, // 책사 부대 표시(지령 031 — 체결 배선 식별)
     confirmed: draft.user_confirmed === true, reason: draft.reason || null,
     created_by: draft.created_by || null,
   };
@@ -524,6 +548,12 @@ async function submit(draft, opts) {
             detail: fill.row ? { filled: fill.row.filled, remain: fill.row.remain, avgFill: fill.row.avgFill } : {},
             source: 'gate_fill_async',
           }), opts);
+          // 부대 체결 기록(지령 031 B3 — 군사 심각 4): corps_ledger fill(멱등)
+          if (draft.corps && (fill.status === 'filled' || fill.status === 'partial') && fill.row) {
+            try {
+              advisorCorps.recordFill({ advisor: draft.corps, unit_trade_id: draft.id || res.odno, date: today, symbol: draft.symbol, qty: fill.row.filled != null ? fill.row.filled : draft.qty, fill_price: fill.row.avgFill != null ? fill.row.avgFill : draft.price, broker_order_no: res.odno || null }, opts);
+            } catch (e) { /* 부대 기록 실패는 체결 감시를 막지 않는다 */ }
+          }
           // 정찰 측정 자동 기록(지령 026 D 4항): 체결 — 지정가 대비 체결가(미끄러짐)
           if (draft.order_type === 'scout' && (fill.status === 'filled' || fill.status === 'partial') && fill.row) {
             try {

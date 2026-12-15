@@ -28,6 +28,8 @@ const council = require('./council');
 const probation = require('./probation');
 const vanguardPolicy = require('./vanguard_policy');
 const corePlan = require('./core_plan');
+const advisorCorps = require('./advisor_corps');
+const orderDraftMod = require('./order_draft');
 
 // ---------- 숫자 검증기 ----------
 // 입력(판정값·스냅샷)에 있는 숫자만 출력에 허용한다.
@@ -219,9 +221,27 @@ async function morningCouncil(opts) {
   }
   L.push(`${action} 모드 ${mode} · 날씨 ${WEATHER_KO[j.weather]}`);
   L.push(`재진입 신호등 ${onN}/6 → ${STAGE_KO[j.stage]}`);
-  // 코어 몫(지령 027 C): config/core.json mode가 off가 아니면 별도 줄 — 신호등 출사표와 분리 표기
+  // 코어 몫(지령 027 C / 031 B2): mode가 off가 아니면 별도 줄 + 출사표 초안(가격대 안·2분할).
+  // 초안은 core_ledger에 기록(장부 분리) — 주문은 군주 '실행' 뒤에만.
   const coreLine = corePlan.adviceLine(onN, opts);
-  if (coreLine) L.push(coreLine);
+  if (coreLine) {
+    L.push(coreLine);
+    try {
+      const band = state.read('kodex_band', opts);
+      const kPrice = opts.providers && opts.providers.quote ? (() => { try { return opts.providers.quote('069500').price; } catch (e) { return null; } })() : null;
+      const plan = corePlan.draftPlan({ signalsOn: onN, price: kPrice, band: band ? { symbol: '069500', low: band.low, high: band.high } : null }, opts);
+      for (const pl of plan.lines) L.push(pl);
+      // 당일 멱등(군사 권고 7): 같은 날 코어 초안이 이미 있으면 중복 기록하지 않는다.
+      // 2차 트랜치 자동 생성은 미구현(1차 체결 확인 후 — 다음 지령 명기).
+      if (plan.draft) {
+        const dir0 = paths.ledgerDir(paths.resolveDataDir(opts), 'core_ledger');
+        const already = fs.existsSync(dir0) && fs.readdirSync(dir0).some((f) =>
+          fs.readFileSync(path.join(dir0, f), 'utf8').split('\n').filter(Boolean)
+            .some((l0) => { try { const r0 = JSON.parse(l0); return r0.type === 'draft' && r0.date === collected.date; } catch (e0) { return false; } }));
+        if (!already) corePlan.record(Object.assign({ type: 'draft', date: collected.date }, plan.draft), opts);
+      }
+    } catch (e) { /* 코어 초안 실패 — 계책 줄만 유지 */ }
+  }
   if (marketLines) L.push(...marketLines);
   else L.push('밤사이 해석 생략(군사 부재·숫자 불일치) — 숫자만 보고');
   for (const s of j.signals) L.push(`신호 ${s.no} ${s.on ? '켜짐' : '꺼짐'} · ${s.basis}`);
@@ -262,8 +282,35 @@ async function morningCouncil(opts) {
       probation: probation.isProbation(probation.VANGUARD_RULE_ID, opts),
     };
     const vg = vanguardCouncilLines(councilResult, agendas, policy);
-    if (vg.length > 0) {
-      finalReport = report + '\n' + vg.join('\n');
+
+    // 책사 부대 모의 출사표(지령 031 B3): entry 안건의 병권 5인 '출병'(가후 반대 없을 때)마다
+    // 모의 초안 생성 + corps_ledger 기록. 제출·확정은 기존 실행 창 흐름(모의) — 실전 미연결.
+    const corpsLines = [];
+    try {
+      const verdicts = council.readVerdicts(opts).filter((r) => !r.type && r.date === collected.date);
+      const wl = state.read('watchlist', opts) || [];
+      const agendaRows = agendas.filter((a) => a.agenda_type === 'entry' && a.ticker).map((a) => ({
+        agendaType: 'entry', ticker: a.ticker, date: collected.date,
+        votes: verdicts.filter((v) => v.agenda_id === a.id).map((v) => ({ advisor: v.advisor, stance: v.stance })),
+        hypothesisIds: (wl.find((w) => w.symbol === a.ticker) || {}).hypothesis_ids || null,
+      }));
+      const quotes = {};
+      for (const a of agendaRows) {
+        try { quotes[a.ticker] = opts.providers.quote(a.ticker).price; } catch (e) { /* 시세 결측 — 그 성만 생략 */ }
+      }
+      const corps = advisorCorps.planFromCouncil(agendaRows, quotes, opts);
+      for (const d of corps.drafts) {
+        const ins = orderDraftMod.insertSystemDraft(d, opts);
+        if (ins.saved) {
+          advisorCorps.recordDraft({ advisor: d.corps, date: collected.date, symbol: d.symbol, qty: d.qty, price: d.price, draft_id: ins.row.id }, opts);
+          corpsLines.push(`부대 출사표(모의·${d.corps}): ${d.symbol} ${d.qty}주 지정가 ${d.price} - 확정은 실행 창(실전 미연결)`);
+        }
+      }
+    } catch (e) { /* 부대 초안 실패 — 계책 본문 유지 */ }
+
+    const extra = [...vg, ...corpsLines];
+    if (extra.length > 0) {
+      finalReport = report + '\n' + extra.join('\n');
       fs.writeFileSync(reportFile, finalReport + '\n', 'utf8');
     }
   }

@@ -145,8 +145,14 @@ function recordDay(day, opts) {
   }
 
   // 현금흐름(그날 종가 매매 가정): state 'benchmark_flows' {items:[{date, account, amount}]}
-  const flows = (state.read('benchmark_flows', opts) || { items: [] }).items.filter((f) => f.date === day.date);
-  for (const f of flows) {
+  // 소급 적용(군사 검토 12/15 심각 2): 원장 행이 이미 적립된 날짜의 flow(예: 12/15 출금이
+  // 12/15 행 적립 '뒤' 기록됨)는 당일 비교(f.date===day.date)로는 영원히 누락된다 —
+  // append-only 배열 선두부터 '적용 개수'를 state에 추적해, 미적용 flow 중 오늘 이하 날짜를
+  // 전부 오늘 종가로 반영한다(하루 늦은 가격 근사 — 멱등·누락 0이 우선).
+  const allFlows = (state.read('benchmark_flows', opts) || { items: [] }).items;
+  let applied = st.applied_flow_count || 0;
+  while (applied < allFlows.length && allFlows[applied].date <= day.date) {
+    const f = allFlows[applied];
     if (f.account === 'real' && st.real != null) {
       st.real += f.amount / close;
       st.invested.real += f.amount;
@@ -154,7 +160,9 @@ function recordDay(day, opts) {
       st.nations[f.account] += f.amount / close;
       st.invested[f.account] += f.amount;
     }
+    applied++;
   }
+  st.applied_flow_count = applied;
 
   const row = {
     id: crypto.randomUUID(), date: day.date,
@@ -177,6 +185,15 @@ function recordFlow(flow, opts) {
   b.items.push({ date: flow.date, account: flow.account, amount: flow.amount });
   state.write('benchmark_flows', b, opts);
   return { ok: true };
+}
+
+// 입출금 조회(지령 031 A — 출금은 손실이 아니다): 입금 +, 출금 −.
+function flows(opts, account) {
+  const b = state.read('benchmark_flows', opts) || { items: [] };
+  return b.items.filter((x) => !account || x.account === account);
+}
+function netFlows(opts, account, uptoDate) {
+  return flows(opts, account).filter((x) => !uptoDate || x.date <= uptoDate).reduce((s, x) => s + x.amount, 0);
 }
 
 // ---------- 표시용 요약(논공행상·현황판) ----------
@@ -204,9 +221,18 @@ function summary(opts) {
     if (snaps.length >= 1) {
       const startAmt = cfg(opts).real.start_amount;
       const lastVal = snaps[snaps.length - 1].start_total_eval;
+      // 입출금 분리(지령 031 A): 수익률은 '순투입'(초기 + 누적 입출금) 기준 — 출금은 손실이 아니다.
+      // MDD도 입출금을 복원한 성과 곡선으로(출금일 총평가 하락이 낙폭으로 잡히지 않게).
+      // 경계(군사 검토 12/15 심각 1): 스냅샷은 '하루 시작'값 — 같은 날 장중 입출금은 아직 반영 전이므로
+      // 스냅샷 날짜 '미만'의 flow만 차감한다(포함 비교는 출금일에 +가짜 고점을 만들어 MDD를 영구 오염).
+      const beforeFlows = (d) => flows(opts, 'real').filter((x) => x.date < d).reduce((s, x) => s + x.amount, 0);
+      const lastDate = snaps[snaps.length - 1].snapshot_date;
+      const netInvested = startAmt + beforeFlows(lastDate);
+      const perfSeries = snaps.map((s) => s.start_total_eval - beforeFlows(s.snapshot_date));
       ours = {
-        returnPct: Math.round(((lastVal - startAmt) / startAmt) * 1000) / 10,
-        mddPct: maxDrawdownPct(snaps.map((s) => s.start_total_eval)),
+        returnPct: netInvested > 0 ? Math.round(((lastVal - netInvested) / netInvested) * 1000) / 10 : null,
+        mddPct: maxDrawdownPct(perfSeries),
+        netFlows: netFlows(opts, 'real'), netInvested,
       };
     }
   }
@@ -223,5 +249,5 @@ function summary(opts) {
 
 module.exports = {
   computeSeries, excessPp, maxDrawdownPct, trailingNegativeWeeks, warn4Weeks,
-  recordDay, recordFlow, summary, readRows,
+  recordDay, recordFlow, flows, netFlows, summary, readRows,
 };
