@@ -44,7 +44,7 @@ test('dry-run 기본: 바뀔 내용만 출력, config 파일 미변경·octet �
     assert.equal(code, 0);
     assert.ok(lines[0].includes('dry-run'), '기본이 dry-run');
     assert.ok(lines.some((l) => l.includes('core.json') && l.includes('변경')), '변경 계획 출력');
-    assert.ok(lines.some((l) => l.includes('승인 대상 25건')), '카드 25건(8+8+9) 목록');
+    assert.ok(lines.some((l) => l.includes('승인 대상 29건')), '카드 29건(11+9+9) 목록');
     assert.equal(fs.readFileSync(path.join(dir, 'config', 'core.json'), 'utf8'), before, 'config 미변경');
   } finally { rm(dir); }
 });
@@ -65,15 +65,15 @@ test('--apply: config 반영 + 이미 승인된 카드 건너뜀 + 재기동은 
     assert.equal(scout.active, true);
     assert.equal(scout.max_units, 2, '다른 키 보존');
     const summary = lines.find((l) => l.startsWith('승인 결과'));
-    assert.ok(summary.includes('승격 23') && summary.includes('건너뜀 2') && summary.includes('실패 0'), summary);
+    assert.ok(summary.includes('승격 27') && summary.includes('건너뜀 2') && summary.includes('실패 0'), summary);
     assert.ok(lines[lines.length - 1].includes('npm start'), '재기동 안내만(실행 없음)');
   } finally { rm(dir); }
 });
 
 test('카드 상수가 보고 027 10절과 정합(개수·대표 ID)', () => {
-  assert.equal(qa.CARDS.draft.length, 8);
-  assert.equal(qa.CARDS.needs_review.length, 8);
+  assert.equal(qa.CARDS.draft.length, 11); // 031 추가: REQ-043·REQ-044·DAT-019
+  assert.equal(qa.CARDS.needs_review.length, 9); // 031 추가: REQ-027
   assert.equal(qa.CARDS.tasks.length, 9);
-  assert.ok(qa.CARDS.draft.includes('REQ-042') && qa.CARDS.draft.includes('RET-002'));
+  assert.ok(qa.CARDS.draft.includes('REQ-042') && qa.CARDS.draft.includes('REQ-043') && qa.CARDS.draft.includes('DAT-019') && qa.CARDS.draft.includes('RET-002'));
   assert.ok(qa.CARDS.needs_review.includes('ARC-010') && qa.CARDS.needs_review.includes('DAT-016'));
 });
