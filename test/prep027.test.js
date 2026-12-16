@@ -26,7 +26,7 @@ function orderLog(dir) {
 
 // ===== C. 코어 설정·계책 줄 =====
 test('C 코어: 기본 off는 줄 없음, hold/signal/mix는 신호 수 반영 + 분리 표기', () => {
-  assert.equal(corePlan.adviceLine(5, {}), null, '기본 off(config/core.json)');
+  assert.equal(corePlan.adviceLine(5, { coreConfig: { mode: 'off' } }), null, 'off 주입 — 줄 없음(12/15 발효 후 운영 config 의존 제거, 군사 심각 2)');
   const hold = corePlan.adviceLine(2, { coreConfig: { mode: 'hold', budget_won: 500000 } });
   assert.ok(hold.includes('그냥 보유') && hold.includes('500,000원'), hold);
   assert.ok(hold.includes('분리'), '장부·채점 분리 표기');

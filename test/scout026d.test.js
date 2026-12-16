@@ -24,7 +24,7 @@ test('정찰대: 기본 꺼짐 — scout 매수는 scout_inactive', () => {
   const dir = makeTmpDir();
   try {
     const d = { qty: 1, hypothesis_ids: ['HYP-B2'] };
-    assert.equal(scoutCorps.checkBuy(d, '2026-12-08', { dataDir: dir }).reason, 'scout_inactive');
+    assert.equal(scoutCorps.checkBuy(d, '2026-12-08', { dataDir: dir, scoutConfig: { active: false } }).reason, 'scout_inactive'); // 꺼짐 명시 주입(12/15 발효 후 운영 config 의존 제거)
     assert.equal(scoutCorps.checkBuy(d, '2026-12-08', Object.assign({ dataDir: dir }, ON)).blocked, false, '켜면 통과');
   } finally { rm(dir); }
 });
@@ -128,9 +128,9 @@ test('관문: scout 매수 — 꺼짐이면 scout_inactive 차단, 매도는 sco
     user_confirmed: true, created_by: 'aside_chat', reason: '정찰', hypothesis_ids: ['HYP-B2'],
   }, over || {});
   try {
-    const blocked = await gate.submit(draft(), Object.assign({}, opts, { realOrderPolicy: { aside_chat: false } }));
-    assert.equal(blocked.reason, 'scout_inactive', '기본 꺼짐 — scout 매수 차단');
-    const sell = await gate.submit(draft({ side: 'sell' }), Object.assign({}, opts, { realOrderPolicy: { aside_chat: false } }));
+    const blocked = await gate.submit(draft(), Object.assign({}, opts, { realOrderPolicy: { aside_chat: false }, scoutConfig: { active: false } }));
+    assert.equal(blocked.reason, 'scout_inactive', '꺼짐 주입 — scout 매수 차단(12/15 발효 후 운영 config 의존 제거)');
+    const sell = await gate.submit(draft({ side: 'sell' }), Object.assign({}, opts, { realOrderPolicy: { aside_chat: false }, scoutConfig: { active: false } }));
     assert.notEqual(sell.reason, 'scout_inactive', 'scout 매도는 통과(회군 보장)');
     // 켜면(설정 주입) scout 검사는 통과하고 다음 단계(실전 전송 정책 등)로 넘어간다
     const on = await gate.submit(draft(), Object.assign({}, opts, { realOrderPolicy: { aside_chat: false }, scoutConfig: { active: true } }));
@@ -165,7 +165,7 @@ test('현황판: 정찰대 칩 — 꺼짐 상태 표시', async () => {
   const dir = makeTmpDir();
   try {
     const web = require('../src/web');
-    const srv = await web.start({ dataDir: dir, port: 0, today: '2026-12-08' });
+    const srv = await web.start({ dataDir: dir, port: 0, today: '2026-12-08', scoutConfig: { active: false } }); // 꺼짐 주입(운영 config 의존 제거)
     try {
       const body = await new Promise((resolve, reject) => {
         http.get({ host: '127.0.0.1', port: srv.port, path: '/' }, (res) => {

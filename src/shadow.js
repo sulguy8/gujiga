@@ -362,6 +362,30 @@ async function watchRetreats(date, opts) {
 // 군주 확인 흐름 유지) + [정보] 알림. gujiga는 이 매도를 직접 내지 않는다(중복 주문 방지 —
 // 깃발 도달은 보고뿐, 자동 매도 경로 없음).
 async function watchRealRetreats(date, opts) {
+  // 중복 접수 경고(지령 032 B): 같은 날 같은 성의 실전 '매도' 접수(submitted)가 2건 이상이면
+  // [결정] 경고 — 상시 깃발 매도는 하루 1건이 정상(이중 접수 = 이중 매도 위험).
+  // 미체결 소멸은 경고하지 않는다(당일 지정가의 정상 수명 — submitted가 그날의 최종 기록).
+  try {
+    const dataDir0 = paths.resolveDataDir(opts);
+    const sells = readLog(dataDir0, 'order_log').filter((r) => r.account_type === 'real' && r.side === 'sell'
+      // KST 날짜 비교(군사 심각 1): created_at은 UTC(Z) — slice면 09:00 KST 이전 접수(장 전
+      // 상시 매도가 바로 그 시간대)가 전날로 빠져 2건이 안 모인다.
+      && r.status === 'submitted' && r.created_at && kstParts(r.created_at).date === date);
+    const bySym = {};
+    for (const r of sells) (bySym[r.symbol] = bySym[r.symbol] || []).push(r);
+    const already = new Set(readLog(dataDir0, 'shadow_job_log')
+      .filter((r) => r.job === 'dup_sell_warn' && r.date === date).map((r) => r.symbol));
+    for (const [sym, list] of Object.entries(bySym)) {
+      if (list.length >= 2 && !already.has(sym)) {
+        logJob('note', 'dup_sell_warn', date, opts, { symbol: sym, count: list.length, odnos: list.map((r) => r.broker_order_no) });
+        await send(opts, {
+          kind: 'dup_sell_warn',
+          title: `${decisionClass.prefix('stop_approach')} 같은 날 실전 매도 ${list.length}건 접수`,
+          body: `${sym} — 상시 깃발 매도는 하루 1건이 정상. 이중 매도 위험, 주문 확인 필요`,
+        });
+      }
+    }
+  } catch (e) { /* 경고 실패는 체결 감시를 막지 않는다 */ }
   if (!opts.providers || !opts.providers.fillsReal) return;
   let fillsRows;
   try {
