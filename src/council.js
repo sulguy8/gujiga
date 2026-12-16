@@ -174,11 +174,12 @@ function adviseGahu(agenda) {
 const RULE_FNS = { '곽가': adviseGwakga, '법정': adviseBeopjeong, '가후': adviseGahu };
 
 // ---------- 로컬 숫자 책사(지령 017 단계 4 출신 — AI 호출 0회·결정적) ----------
-// 승격(군주 명 2026-12-02): 사마의·서서 정식 책사(종사 x1·표결 참여). 주유만 견습 유지(가중 0·표결 제외).
-// 의견 생성 규칙은 셋 다 동일(아래 advise* 함수) — 다른 건 '표가 세어지느냐'뿐.
-// 지령 023(군주 결정 12/2~12/4): 장료·허유 정식(종사 x1), 여몽 견습 — 관직 정식 11인.
-const ADVISORS_APPRENTICE = ['주유', '여몽'];
-const ADVISORS_PROMOTED = ['사마의', '서서', '장료', '허유']; // 정식: rank_at_time은 관직 장부(기본 종사 x1)
+// 승격 이력: 사마의·서서(12/2) → 장료·허유(지령 023) → 주유·여몽(지령 033, 군주 12/17) —
+// 정식 13인, 견습 없음. 신뢰도는 채점 20건 전까지 50% 고정(지령 024 규칙 4 그대로).
+// 기존 견습 시절 채점 기록은 같은 이름으로 이어서 누적(장부 변경 없음).
+// 이 명부는 2027년 3월 분기 회의까지 동결(_동결원칙.md).
+const ADVISORS_APPRENTICE = []; // 지령 033부터 견습 없음(배열은 호환 유지 — 표시·테스트가 참조)
+const ADVISORS_PROMOTED = ['사마의', '서서', '장료', '허유', '주유', '여몽']; // 정식: rank_at_time은 관직 장부(기본 종사 x1)
 
 // 주유 — 테마 순환(숫자): 테마 데이터 공급자 확정 전까지 '정보 없음'
 function adviseJuyu(agenda) {
@@ -310,6 +311,7 @@ function adviseYeomong(agenda) {
   return { stance: '관망', confidence: 2, rationale: '추세 조건 미충족(돌파 유지·신고가·수급 모두 부족)' };
 }
 
+// (이름 유래: 견습 출신 로컬 책사 판정 함수 — 지령 033부터 전원 정식. 동결 중이라 리네임 보류)
 const APPRENTICE_FNS = {
   '주유': adviseJuyu, '사마의': adviseSamaui, '서서': adviseSeosu,
   '장료': adviseJangryo, '허유': adviseHeoyu, '여몽': adviseYeomong,

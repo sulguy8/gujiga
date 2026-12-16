@@ -711,7 +711,7 @@ function renderCouncilMerit(opts) {
   }
   if (names.length > 0) {
     H.push('<section><table><tr><th>책사</th><th>관직</th><th>가중</th><th>판정</th><th>적중률</th><th>최근 10건</th><th>비고</th></tr>');
-    // 견습(주유·사마의·서서)은 관직 체계 밖 — 표기 분리(지령 017 단계 7): 자동 승진 없음, 10건+ 뒤 군주 심사
+    // 견습(지령 033부터 없음 — 과거 기록 표시용)은 관직 체계 밖 — 표기 분리(지령 017 단계 7): 자동 승진 없음, 10건+ 뒤 군주 심사
     const isApprentice = (n) => council.ADVISORS_APPRENTICE.includes(n);
     for (const n of names.sort((a, b) => (isApprentice(a) - isApprentice(b)) || a.localeCompare(b))) {
       const r = ranks[n];

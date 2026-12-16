@@ -63,7 +63,8 @@ test('시나리오1: 안건 1건 → 의견 7건+synthesis 1건, 전부 형식 O
     assert.ok(!seosuRow.apprentice, '서서 승격 — apprentice 표식 없음');
     assert.deepEqual(seosuRow.rank_at_time, { rank: 'jongsa', weight: 1 }, '서서 종사 x1');
     const juyuRow = rows.find((r) => r.advisor === '주유');
-    assert.equal(juyuRow.apprentice, true, '주유만 견습 유지');
+    assert.ok(!juyuRow.apprentice, '주유 정식 승격(지령 033) — apprentice 표식 없음');
+    assert.deepEqual(juyuRow.rank_at_time, { rank: 'jongsa', weight: 1 }, '주유 종사 x1');
     const synRow = rows.find((r) => r.advisor === '제갈량');
     assert.ok(!/AI 책사 응답 없음/.test(synRow.rationale) && !synRow.ai_all_fallback, 'AI 정상인 날엔 폴백 표시 없음(대조군)');
     for (const r of rows) {
@@ -347,7 +348,7 @@ test('단계4-2: 주유·서서 — 데이터 없으면 정보 없음(iq 0.5), �
     const juyu = rows.find((r) => r.advisor === '주유');
     assert.equal(juyu.raw_view, '정보 없음', '테마 데이터 없음');
     assert.equal(juyu.input_quality, 0.5);
-    assert.equal(juyu.apprentice, true);
+    assert.ok(!juyu.apprentice, '주유 정식(지령 033)');
     const seosu = rows.find((r) => r.advisor === '서서');
     assert.equal(seosu.stance, '관망');
     assert.match(seosu.rationale, /대주주|12월/, '12월 양도세 시즌 근거');
