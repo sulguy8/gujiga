@@ -79,7 +79,7 @@ function judgeMini(target, data) {
   const noHyp = !Array.isArray(target.hypothesis_ids) || target.hypothesis_ids.length === 0;
   votes['가후'] = (stopNear || fireAttack || overMa20 || noHyp) ? '반대' : '관망';
 
-  // 견습 주유 — 화공 감시: 당일 +10% 이상·거래량 300% 이상
+  // 주유(정식 — 지령 033) — 화공 감시: 당일 +10% 이상·거래량 300% 이상
   votes['주유'] = (fireAttack && volRatio != null && volRatio >= 300) ? '화공 의심' : '조용';
 
   // 장료 — 선발대(지령 023 / spec_scout 6절): 출병 조건 충족 성이 상단 +5% 이상이거나
@@ -92,7 +92,7 @@ function judgeMini(target, data) {
     votes['장료'] = (late || ranAway) ? '선발대' : '관망';
   }
 
-  // 견습 사마의 — 청산(보유 성만): 성벽 근접·깃발 도달·기한 D-1·최고 평가익 50% 반납
+  // 사마의(정식 — 12/2 승격) — 청산(보유 성만): 성벽 근접·깃발 도달·기한 D-1·최고 평가익 50% 반납
   if (target.kind === 'position') {
     const p = target.position || {};
     const flagHit = p.target_price != null && price != null && price >= p.target_price;

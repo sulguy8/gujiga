@@ -53,13 +53,14 @@ function aiOk(agendas) {
 }
 
 // ===== 명단: 정식 11인(장료·허유 포함)·견습 주유+여몽 =====
-test('명단: ADVISORS_PROMOTED에 장료·허유, APPRENTICE에 여몽', () => {
+test('명단(지령 033): 정식 13인 — 주유·여몽 승격, 견습 없음', () => {
   assert.ok(council.ADVISORS_PROMOTED.includes('장료'));
   assert.ok(council.ADVISORS_PROMOTED.includes('허유'));
-  assert.ok(council.ADVISORS_APPRENTICE.includes('여몽'));
-  assert.ok(council.ADVISORS_APPRENTICE.includes('주유'));
-  // 정식 11인 = 규칙3 + AI4 + 승격4(사마의·서서·장료·허유)
-  assert.equal(council.ADVISORS_RULE.length + council.ADVISORS_AI.length + council.ADVISORS_PROMOTED.length, 11);
+  assert.ok(council.ADVISORS_PROMOTED.includes('주유'), '주유 정식(지령 033)');
+  assert.ok(council.ADVISORS_PROMOTED.includes('여몽'), '여몽 정식(지령 033)');
+  assert.equal(council.ADVISORS_APPRENTICE.length, 0, '견습 없음');
+  // 정식 13인 = 규칙3 + AI4 + 승격6(사마의·서서·장료·허유·주유·여몽)
+  assert.equal(council.ADVISORS_RULE.length + council.ADVISORS_AI.length + council.ADVISORS_PROMOTED.length, 13);
 });
 
 // ===== 장료: 선발대 판정(숫자, AI 0) =====
@@ -143,15 +144,15 @@ test('허유: n≥5 또는 대상 +5% → 출병 4 / n 2~4 → 출병 2 / 그 �
 });
 
 // ===== 여몽(견습): 추세 추종 — 표결 제외 =====
-test('여몽: 20일선 돌파 유지+신고가 또는 외국인 3일+거래량 1.5배 → 출병(견습 가중 0)', async () => {
+test('여몽: 20일선 돌파 유지+신고가 또는 외국인 3일+거래량 1.5배 → 출병(정식 — 지령 033)', async () => {
   const dir = makeTmpDir();
   try {
     const mk = (trend, id) => agenda({ id, inputs: Object.assign(agenda().inputs, { trend }) });
     await council.runCouncil([mk({ breakoutHold: true, high20: true, close: 10500, ma20: 10000 }, 'AG-Y1')], { dataDir: dir, aiCall: aiOk });
     let row = readVerdicts(dir).find((r) => r.agenda_id === 'AG-Y1' && r.advisor === '여몽');
     assert.equal(row.stance, '출병');
-    assert.equal(row.apprentice, true, '견습 — 표결 제외');
-    assert.equal(row.rank_at_time.weight, 0);
+    assert.ok(!row.apprentice, '여몽 정식 승격(지령 033) — 표결 참여');
+    assert.equal(row.rank_at_time.weight, 1, '종사 x1');
 
     await council.runCouncil([mk({ breakoutHold: false, high20: false, foreignStreak: 3, volumeMult: 1.6, close: 10500, ma20: 10000 }, 'AG-Y2')], { dataDir: dir, aiCall: aiOk });
     row = readVerdicts(dir).find((r) => r.agenda_id === 'AG-Y2' && r.advisor === '여몽');

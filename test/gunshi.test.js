@@ -178,6 +178,7 @@ async function boot() {
     // [정지] 머리줄 점검 끔(지령 027 D) — 이 스위트는 보고 형식 회귀용이라 실행 PC의
     // 관문·현황판 생존 여부에 좌우되면 안 된다(군사 지적 12/9). [정지] 검증은 prep027이 담당.
     skipServiceCheck: true,
+    coreConfig: { mode: 'off' }, // 보고 형식 회귀는 코어 줄 없이(운영 config 의존 제거 — 지령 033. 코어 켠 보고 줄 수는 spec 조정 결정 후)
   };
   return { dir, kisSrv, fakeCli, opts, stratOpts };
 }
@@ -409,7 +410,7 @@ test('편승2: counsel 응답에 voices 없음 — AI 4인 폴백·규칙 3인 �
     assert.ok(r.council, '책사단 실행됨');
     const rowsC = readCouncil(s.dir);
     assert.equal(rowsC.filter((x) => x.source === 'fallback').length, 4, 'AI 4인 폴백(장송 포함)');
-    assert.equal(rowsC.filter((x) => x.source === 'rule' && !x.apprentice).length, 4, '규칙 3인+서서(승격 2026-12-02) 정상 — 견습 주유 제외');
+    assert.equal(rowsC.filter((x) => x.source === 'rule' && !x.apprentice).length, 5, '규칙 3인+서서+주유(정식 승격 — 지령 033) 정상');
   } finally { await down(s); }
 });
 
