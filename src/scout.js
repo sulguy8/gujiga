@@ -18,6 +18,7 @@ const ledger = require('./ledger');
 const paths = require('./paths');
 const state = require('./state');
 const calendar = require('./market_calendar');
+const market = require('./market');
 const { kstParts, toMin } = require('./kst');
 
 const STOP_APPROACH_PCT = 3; // 성벽 접근 조건: 손절선까지 거리 ≤3%
@@ -38,6 +39,18 @@ function readLog(dataDir) {
 
 function append(dataDir, row, opts) {
   ledger.append('scout_log', Object.assign({ id: crypto.randomUUID() }, row), opts);
+}
+
+// 최근 스냅샷 신호등 켜진 수(지령 034 C): 당일(군의분) 우선, 없으면 6일 내 최신. 없으면 0(보수).
+function latestSignalsOn(date, opts) {
+  let d = new Date(`${date}T00:00:00`);
+  for (let i = 0; i < 6; i++) {
+    const ds = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    const snap = market.loadSnapshot(ds, opts);
+    if (snap && Array.isArray(snap.signals)) return snap.signals.filter((s) => s.on).length;
+    d = new Date(d.getTime() - 864e5);
+  }
+  return 0;
 }
 
 // 1회 정찰. opts: { dataDir, now, providers:{quote}, notify }
@@ -99,13 +112,16 @@ function runScout(opts) {
 
   // KODEX 200 근접 알림(지령 023 / spec_scout 7절, 12/2 군주 상책):
   // 현재가가 그날 가격대 상단(20일선 +1%)의 +2% 이내로 '처음' 들어오면 [액션 필요] 1회 — 하루 1회.
+  // 신호등 확인(지령 034 C — 12/17 Aside 오판과 같은 구멍): 재진입 조건은 신호등 4/6 이상이
+  // 전제인데 근접만 보고 '출사표 가능'을 외치면 미달일에 오판 — 최근 스냅샷(당일 군의분,
+  // 없으면 6일 내 최신) 신호등 4개 미만이면 근접 알림을 내지 않는다(보수).
   const band = state.read('kodex_band', opts);
   if (band && band.high != null) {
     const already = readLog(dataDir).some((r) => r.type === 'report' && r.condition === 'kodex_proximity' && r.date === date);
     if (!already) {
       try {
         const kPrice = opts.providers.quote('069500').price;
-        if (kPrice != null && kPrice <= band.high * 1.02) {
+        if (kPrice != null && kPrice <= band.high * 1.02 && latestSignalsOn(date, opts) >= 4) {
           const r = { symbol: '069500', condition: 'kodex_proximity', price: kPrice, line: band.high };
           reports.push(r);
           met.push('069500:kodex_proximity');

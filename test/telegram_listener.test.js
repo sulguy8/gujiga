@@ -1,0 +1,206 @@
+'use strict';
+
+// 지령 034 B2 — 텔레그램 수신('현황' 조회 전용 · 'STOP' 비상 정지) 테스트
+// 가짜 서버만 사용(실제 전송 0). 토큰은 secret.js(DPAPI) 경유 가짜 토큰.
+// [실행]/[보류] 주문 버튼은 설계만(3월 승인 뒤) — 이 모듈에 주문 경로가 없음을 표면 검사로 확인.
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const http = require('node:http');
+
+const listener = require('../src/telegram_listener');
+const secret = require('../src/secret');
+const state = require('../src/state');
+const guard = require('../src/guard');
+const paths = require('../src/paths');
+
+const FAKE_TOKEN = 'FAKE-BOT-7777:AAAA-dummy-token';
+const MY_CHAT = '12345';
+
+function makeTmpDir() {
+  return fs.mkdtempSync(path.join(os.tmpdir(), 'gujiga-tg034-'));
+}
+function rm(dir) {
+  fs.rmSync(dir, { recursive: true, force: true });
+}
+function rxRows(dir) {
+  const d = paths.ledgerDir(dir, 'telegram_rx_log');
+  if (!fs.existsSync(d)) return [];
+  const out = [];
+  for (const f of fs.readdirSync(d)) {
+    for (const line of fs.readFileSync(path.join(d, f), 'utf8').split('\n')) {
+      if (line.trim()) out.push(JSON.parse(line));
+    }
+  }
+  return out;
+}
+
+// 가짜 텔레그램 서버: getUpdates엔 주입된 업데이트, sendMessage는 기록.
+function fakeTg(updates) {
+  const sent = [];
+  const getUpdatesUrls = [];
+  const srv = http.createServer((req, res) => {
+    let body = '';
+    req.on('data', (c) => (body += c));
+    req.on('end', () => {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      if (req.url.includes('/getUpdates')) {
+        getUpdatesUrls.push(req.url);
+        // offset 이후 업데이트만 반환(실서버와 같은 동작)
+        const m = req.url.match(/offset=(\d+)/);
+        const off = m ? Number(m[1]) : 0;
+        res.end(JSON.stringify({ ok: true, result: updates.filter((u) => u.update_id >= off) }));
+      } else if (req.url.includes('/sendMessage')) {
+        sent.push(JSON.parse(body));
+        res.end(JSON.stringify({ ok: true }));
+      } else {
+        res.end(JSON.stringify({ ok: false }));
+      }
+    });
+  });
+  return new Promise((resolve) => {
+    srv.listen(0, '127.0.0.1', () => {
+      resolve({
+        url: `http://127.0.0.1:${srv.address().port}`,
+        sent, getUpdatesUrls,
+        close: () => new Promise((r) => srv.close(r)),
+      });
+    });
+  });
+}
+
+function upd(id, chatId, text) {
+  return { update_id: id, message: { chat: { id: chatId }, text } };
+}
+
+function setupDir() {
+  const dir = makeTmpDir();
+  secret.saveToken('telegram_bot', { token: FAKE_TOKEN, chat_id: MY_CHAT }, { dataDir: dir });
+  state.write('guard_config', {
+    id: 'default', per_order_limit_real: 500000, per_order_limit_paper: 500000,
+    daily_loss_limit: -50000, stop_file_path: path.join(dir, 'STOP'),
+    cash_ratio_min: 0.3, correlation_max: 0.7, sample_min: 5,
+  }, { dataDir: dir });
+  return dir;
+}
+
+test('현황: 허용 chat_id의 현황 명령에 보유·STOP 상태로 답한다(조회 전용)', async () => {
+  const dir = setupDir();
+  state.write('positions', [
+    { id: 'p1', account_type: 'real', symbol: '232140', name: '와이씨', qty: 6, avg_price: 10000, status: 'open' },
+    { id: 'p2', account_type: 'paper', symbol: '005930', qty: 1, avg_price: 70000, status: 'closed' },
+  ], { dataDir: dir });
+  const tg = await fakeTg([upd(100, Number(MY_CHAT), '현황')]);
+  try {
+    const r = await listener.pollOnce({ dataDir: dir, telegramUrl: tg.url });
+    assert.equal(r.polled, true);
+    assert.equal(r.handled, 1);
+    assert.equal(tg.sent.length, 1, '응답 1건');
+    assert.equal(String(tg.sent[0].chat_id), MY_CHAT, '허용 chat_id로만 응답');
+    assert.match(tg.sent[0].text, /\[현황\]/);
+    assert.match(tg.sent[0].text, /232140.*6주/, '보유 표시');
+    assert.ok(!tg.sent[0].text.includes('005930'), 'closed 포지션 제외');
+    assert.match(tg.sent[0].text, /STOP: 정상/, 'STOP 미발동 표시');
+    assert.ok(!fs.existsSync(path.join(dir, 'STOP')), '현황은 아무것도 바꾸지 않는다');
+  } finally {
+    await tg.close();
+    rm(dir);
+  }
+});
+
+test('STOP: 비상 정지 — stop 파일 생성, 이후 주문 검사 전면 차단', async () => {
+  const dir = setupDir();
+  const tg = await fakeTg([upd(200, Number(MY_CHAT), 'STOP')]);
+  try {
+    const r = await listener.pollOnce({ dataDir: dir, telegramUrl: tg.url });
+    assert.equal(r.handled, 1);
+    assert.ok(fs.existsSync(path.join(dir, 'STOP')), 'STOP 파일 생성');
+    const chk = guard.checkStopFile({}, { dataDir: dir });
+    assert.equal(chk.allowed, false, '주문 차단');
+    assert.equal(chk.reason, 'stop_file');
+    assert.match(tg.sent[0].text, /\[STOP\]/, '발동 확인 응답');
+    assert.match(tg.sent[0].text, /해제는 PC에서/, '원격 해제 없음 안내');
+  } finally {
+    await tg.close();
+    rm(dir);
+  }
+});
+
+test('보안: 허용되지 않은 chat_id는 무응답 — STOP·현황 모두 무시, 기록만', async () => {
+  const dir = setupDir();
+  const tg = await fakeTg([upd(300, 99999, 'STOP'), upd(301, 99999, '현황')]);
+  try {
+    const r = await listener.pollOnce({ dataDir: dir, telegramUrl: tg.url });
+    assert.equal(r.handled, 0);
+    assert.equal(r.ignored, 2);
+    assert.equal(tg.sent.length, 0, '무응답(봇 존재 노출 방지)');
+    assert.ok(!fs.existsSync(path.join(dir, 'STOP')), '남의 STOP은 무효');
+    const rows = rxRows(dir);
+    assert.equal(rows.filter((x) => x.type === 'ignored').length, 2, '시도는 기록');
+    const all = JSON.stringify(rows);
+    assert.ok(!all.includes('99999'), '낯선 chat_id 평문 미기록(해시만)');
+    assert.ok(!all.includes(FAKE_TOKEN), '장부에 토큰 없음');
+  } finally {
+    await tg.close();
+    rm(dir);
+  }
+});
+
+test('offset: 처리한 업데이트는 다음 폴링에서 다시 처리하지 않는다(멱등)', async () => {
+  const dir = setupDir();
+  const tg = await fakeTg([upd(400, Number(MY_CHAT), '현황')]);
+  try {
+    await listener.pollOnce({ dataDir: dir, telegramUrl: tg.url });
+    await listener.pollOnce({ dataDir: dir, telegramUrl: tg.url });
+    assert.equal(tg.sent.length, 1, '같은 메시지에 두 번 응답하지 않음');
+    assert.match(tg.getUpdatesUrls[1], /offset=401/, '두 번째 폴링은 401부터');
+    const st = state.read('telegram_rx', { dataDir: dir });
+    assert.equal(st.offset, 401, 'offset 저장');
+  } finally {
+    await tg.close();
+    rm(dir);
+  }
+});
+
+test('안내: 모르는 명령엔 사용법만 답한다(주문 경로 없음)', async () => {
+  const dir = setupDir();
+  const tg = await fakeTg([upd(500, Number(MY_CHAT), '삼성전자 10주 매수')]);
+  try {
+    await listener.pollOnce({ dataDir: dir, telegramUrl: tg.url });
+    assert.equal(tg.sent.length, 1);
+    assert.match(tg.sent[0].text, /현황.*STOP/s, '명령 안내');
+    assert.match(tg.sent[0].text, /3월/, '주문 버튼은 승인 뒤임을 안내');
+  } finally {
+    await tg.close();
+    rm(dir);
+  }
+});
+
+test('토큰 없음·서버 불가: 조용히 건너뛴다(예외 0)', async () => {
+  const dir = makeTmpDir(); // 토큰 미저장
+  try {
+    const r = await listener.pollOnce({ dataDir: dir, telegramUrl: 'http://127.0.0.1:1' });
+    assert.equal(r.polled, false);
+    assert.equal(r.reason, 'token_missing');
+    // 토큰은 있는데 서버가 죽어 있어도 예외 없이 폴링 실패 처리
+    secret.saveToken('telegram_bot', { token: FAKE_TOKEN, chat_id: MY_CHAT }, { dataDir: dir });
+    const r2 = await listener.pollOnce({ dataDir: dir, telegramUrl: 'http://127.0.0.1:1' });
+    assert.equal(r2.polled, true);
+    assert.equal(r2.handled, 0);
+  } finally {
+    rm(dir);
+  }
+});
+
+test('표면: 수신 모듈에 주문 경로가 없다(gate·kis_adapter 미참조, 토큰 수수 API 금지)', () => {
+  const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'telegram_listener.js'), 'utf8');
+  assert.ok(!/require\(['"]\.\/(gate|kis_adapter)['"]\)/.test(src), '주문 모듈 미참조');
+  for (const k of Object.keys(listener)) {
+    assert.ok(!/token/i.test(k), `토큰 수수 API 금지: ${k}`);
+  }
+  assert.equal(typeof listener.pollOnce, 'function');
+  assert.equal(typeof listener.statusText, 'function');
+});

@@ -17,6 +17,7 @@ const gate = require('../src/gate');
 const { makeBudget } = require('../src/call_budget'); // 그림자 조회 예산(지령 021 A2-f)
 const queryBudget = makeBudget({ perMinute: 30 }); // 조회 전용(price/balance) — 주문은 그림자에서 호출하지 않는다
 const state = require('../src/state');
+const telegramListener = require('../src/telegram_listener'); // 수신(지령 034 B2) — 조회·비상 정지만
 
 const cfgPath = path.join(__dirname, '..', 'config', 'shadow.json');
 const cfg = fs.existsSync(cfgPath) ? JSON.parse(fs.readFileSync(cfgPath, 'utf8')) : {};
@@ -162,6 +163,12 @@ async function tickBody() {
   } catch (e) {
     console.error(`[shadow] 틱 오류: ${e.message}`);
   }
+  // 텔레그램 수신(지령 034 B2 — '현황' 조회·'STOP' 비상 정지만, 주문 경로 없음).
+  // 토큰(telegram_bot secret) 미등록이면 조용히 건너뜀. 실패해도 틱은 계속.
+  try {
+    const tr = await telegramListener.pollOnce({});
+    if (tr.polled && tr.handled > 0) console.log(`[shadow] 텔레그램 명령 처리 ${tr.handled}건`);
+  } catch (e) { /* 수신 실패는 치명 아님 — 다음 틱 재시도 */ }
 }
 
 console.log('[shadow] 그림자 운용 시작 — 주문 0건 모드. Ctrl+C로 종료');

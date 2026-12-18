@@ -1,0 +1,119 @@
+'use strict';
+
+// 텔레그램 수신(지령 034 B2 — Aside 졸업 준비, 동결 허용 범위)
+//
+// 한 줄 요약: 봇에게 온 메시지를 폴링(getUpdates)해 '현황'(조회 전용)과 'STOP'(비상 정지 —
+// STOP 파일 생성, 전 주문 차단)만 처리한다. 그 밖 텍스트엔 명령 안내만 답한다.
+//
+// 보안(지령 034 B2):
+//  - 허용 chat_id 1개: secret 'telegram_bot'의 chat_id와 일치하는 메시지만 처리(그 외 무응답·기록만).
+//  - 토큰은 DPAPI secret로만 — 인자·로그에 평문 0(notify.js와 같은 규율).
+//  - [실행]/[보류] 주문 버튼은 설계만(3월 분기 회의 승인 뒤 구현) — 이 모듈에 주문 경로 없음
+//    (gate·kis_adapter 미require — STOP은 guard의 stop_file 생성뿐).
+//  - STOP 해제는 군주가 파일 삭제로만(원격 해제 명령 없음 — 비상 정지는 한 방향).
+
+const fs = require('node:fs');
+const https = require('node:https');
+const http = require('node:http');
+const crypto = require('node:crypto');
+
+const secret = require('./secret');
+const state = require('./state');
+const guard = require('./guard');
+const ledger = require('./ledger');
+const benchmark = require('./benchmark');
+
+function httpJson(base, path2, payload) {
+  return new Promise((resolve) => {
+    let u;
+    try { u = new URL(base + path2); } catch (e) { return resolve(null); }
+    const mod = u.protocol === 'http:' ? http : https;
+    const body = payload ? JSON.stringify(payload) : null;
+    const req = mod.request(u, {
+      method: body ? 'POST' : 'GET', timeout: 8000,
+      headers: body ? { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body) } : {},
+    }, (res) => {
+      let b = '';
+      res.on('data', (c) => (b += c));
+      res.on('end', () => { try { resolve(JSON.parse(b)); } catch (e) { resolve(null); } });
+    });
+    req.on('error', () => resolve(null));
+    req.on('timeout', () => { req.destroy(); resolve(null); });
+    if (body) req.write(body);
+    req.end();
+  });
+}
+
+// '현황' 응답문(조회 전용 — 숫자는 장부 그대로, 토큰·키 0)
+function statusText(opts) {
+  const L = ['[현황]'];
+  try {
+    const pos = (state.read('positions', opts) || []).filter((p) => p.status === 'open');
+    L.push(pos.length === 0 ? '보유: 없음' : '보유: ' + pos.map((p) => `${p.symbol} ${p.qty}주(평단 ${p.avg_price})`).join(' · '));
+  } catch (e) { L.push('보유: 조회 실패'); }
+  try {
+    const s = benchmark.summary(opts);
+    if (s && s.ours && s.ours.returnPct != null) L.push(`실전 수익률(순투입 기준): ${s.ours.returnPct}% · 순투입 ${Number(s.ours.netInvested).toLocaleString('ko-KR')}원`);
+  } catch (e) { /* 기준선 없음 — 생략 */ }
+  try {
+    const g = guard.loadGuard(opts);
+    if (g) L.push(fs.existsSync(g.stop_file_path) ? 'STOP: 발동 중(전 주문 차단)' : 'STOP: 정상(미발동)');
+  } catch (e) { /* guard 없음 — 생략 */ }
+  return L.join('\n');
+}
+
+function logRx(row, opts) {
+  ledger.append('telegram_rx_log', Object.assign({ id: crypto.randomUUID(), created_at: new Date().toISOString() }, row), opts);
+}
+
+// 1회 폴링·처리. opts: { dataDir, telegramUrl(테스트 주입), tokenName }
+// 반환: { polled, handled, ignored } — 토큰 없으면 {polled:false}(조용히 생략 — 발신과 동일).
+async function pollOnce(opts) {
+  opts = opts || {};
+  const cred = (() => { try { return secret.loadToken(opts.tokenName || 'telegram_bot', opts); } catch (e) { return null; } })();
+  if (!cred || !cred.token || !cred.chat_id) return { polled: false, reason: 'token_missing' };
+  const base = opts.telegramUrl || 'https://api.telegram.org';
+  const st = state.read('telegram_rx', opts) || { offset: 0 };
+  const j = await httpJson(base, `/bot${cred.token}/getUpdates?offset=${st.offset}&timeout=0`, null);
+  if (!j || !j.ok || !Array.isArray(j.result)) return { polled: true, handled: 0, ignored: 0 };
+
+  let handled = 0;
+  let ignored = 0;
+  for (const u of j.result) {
+    st.offset = Math.max(st.offset, (u.update_id || 0) + 1);
+    const msg = u.message;
+    if (!msg || !msg.text) continue;
+    const from = String(msg.chat && msg.chat.id);
+    // 허용 chat_id 1개 — 불일치는 무응답(존재 노출 방지), 기록만
+    if (from !== String(cred.chat_id)) {
+      ignored++;
+      logRx({ type: 'ignored', chat_id_hash: crypto.createHash('sha256').update(from).digest('hex').slice(0, 12), text_len: msg.text.length }, opts);
+      continue;
+    }
+    const text = msg.text.trim();
+    if (text === 'STOP' || text === 'stop' || text === '정지') {
+      const g = guard.loadGuard(opts);
+      if (g && g.stop_file_path) {
+        fs.writeFileSync(g.stop_file_path, `telegram STOP ${new Date().toISOString()}\n`, 'utf8');
+        await httpJson(base, `/bot${cred.token}/sendMessage`, { chat_id: cred.chat_id, text: '[STOP] 비상 정지 발동 - 전 주문 차단. 해제는 PC에서 STOP 파일 삭제(원격 해제 없음).' });
+        logRx({ type: 'stop', ok: true }, opts);
+      } else {
+        await httpJson(base, `/bot${cred.token}/sendMessage`, { chat_id: cred.chat_id, text: '[STOP] 실패 - guard 설정 없음(PC 확인 필요)' });
+        logRx({ type: 'stop', ok: false, reason: 'guard_missing' }, opts);
+      }
+      handled++;
+    } else if (text === '현황' || text === 'status') {
+      await httpJson(base, `/bot${cred.token}/sendMessage`, { chat_id: cred.chat_id, text: statusText(opts) });
+      logRx({ type: 'status' }, opts);
+      handled++;
+    } else {
+      await httpJson(base, `/bot${cred.token}/sendMessage`, { chat_id: cred.chat_id, text: '명령: 현황(조회) · STOP(비상 정지 - 전 주문 차단). 주문 버튼은 3월 분기 회의 승인 뒤.' });
+      logRx({ type: 'help', text_len: text.length }, opts);
+      handled++;
+    }
+  }
+  state.write('telegram_rx', st, opts);
+  return { polled: true, handled, ignored };
+}
+
+module.exports = { pollOnce, statusText };
