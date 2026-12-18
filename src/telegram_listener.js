@@ -17,6 +17,8 @@ const https = require('node:https');
 const http = require('node:http');
 const crypto = require('node:crypto');
 
+const MAX_HANDLED_PER_POLL = 20; // 폭주 가드(군사 지적 034): 폴링당 응답 처리 상한 — 틱 장기 점유 방지
+
 const secret = require('./secret');
 const state = require('./state');
 const guard = require('./guard');
@@ -79,15 +81,20 @@ async function pollOnce(opts) {
 
   let handled = 0;
   let ignored = 0;
+  const ignoredHashes = new Set();
   for (const u of j.result) {
+    // 폭주 가드(군사 지적 034): 응답이 필요한 명령은 폴링당 MAX_HANDLED_PER_POLL건까지만 —
+    // 남은 건 offset을 전진시키지 않아 다음 틱이 이어받는다(틱 장기 점유 방지).
+    if (handled >= MAX_HANDLED_PER_POLL) break;
     st.offset = Math.max(st.offset, (u.update_id || 0) + 1);
     const msg = u.message;
     if (!msg || !msg.text) continue;
     const from = String(msg.chat && msg.chat.id);
-    // 허용 chat_id 1개 — 불일치는 무응답(존재 노출 방지), 기록만
+    // 허용 chat_id 1개 — 불일치는 무응답(존재 노출 방지). 장부엔 폴링당 집계 1행만(스팸으로
+    // telegram_rx_log가 무한 증식하는 공격면 차단 — 군사 지적 034).
     if (from !== String(cred.chat_id)) {
       ignored++;
-      logRx({ type: 'ignored', chat_id_hash: crypto.createHash('sha256').update(from).digest('hex').slice(0, 12), text_len: msg.text.length }, opts);
+      if (ignoredHashes.size < 3) ignoredHashes.add(crypto.createHash('sha256').update(from).digest('hex').slice(0, 12));
       continue;
     }
     const text = msg.text.trim();
@@ -98,7 +105,9 @@ async function pollOnce(opts) {
         await httpJson(base, `/bot${cred.token}/sendMessage`, { chat_id: cred.chat_id, text: '[STOP] 비상 정지 발동 - 전 주문 차단. 해제는 PC에서 STOP 파일 삭제(원격 해제 없음).' });
         logRx({ type: 'stop', ok: true }, opts);
       } else {
-        await httpJson(base, `/bot${cred.token}/sendMessage`, { chat_id: cred.chat_id, text: '[STOP] 실패 - guard 설정 없음(PC 확인 필요)' });
+        // 정지 파일을 못 만든 채 소비되는 경로(군사 지적 034) — 콘솔에도 남겨 PC에서 눈에 띄게.
+        console.error('[telegram] STOP 수신했으나 guard 설정 없음 — 정지 파일 미생성(관문은 guard_missing으로 전면 차단 상태)');
+        await httpJson(base, `/bot${cred.token}/sendMessage`, { chat_id: cred.chat_id, text: '[STOP] 실패 - guard 설정 없음(PC 확인 필요). 단 guard 없음 자체가 전 주문 차단 상태.' });
         logRx({ type: 'stop', ok: false, reason: 'guard_missing' }, opts);
       }
       handled++;
@@ -112,6 +121,7 @@ async function pollOnce(opts) {
       handled++;
     }
   }
+  if (ignored > 0) logRx({ type: 'ignored', count: ignored, chat_id_hashes: [...ignoredHashes] }, opts);
   state.write('telegram_rx', st, opts);
   return { polled: true, handled, ignored };
 }

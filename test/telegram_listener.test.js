@@ -139,7 +139,9 @@ test('보안: 허용되지 않은 chat_id는 무응답 — STOP·현황 모두 �
     assert.equal(tg.sent.length, 0, '무응답(봇 존재 노출 방지)');
     assert.ok(!fs.existsSync(path.join(dir, 'STOP')), '남의 STOP은 무효');
     const rows = rxRows(dir);
-    assert.equal(rows.filter((x) => x.type === 'ignored').length, 2, '시도는 기록');
+    const ig = rows.filter((x) => x.type === 'ignored');
+    assert.equal(ig.length, 1, '스팸 무한 증식 방지 — 폴링당 집계 1행');
+    assert.equal(ig[0].count, 2, '시도 횟수는 기록');
     const all = JSON.stringify(rows);
     assert.ok(!all.includes('99999'), '낯선 chat_id 평문 미기록(해시만)');
     assert.ok(!all.includes(FAKE_TOKEN), '장부에 토큰 없음');
@@ -191,6 +193,23 @@ test('토큰 없음·서버 불가: 조용히 건너뛴다(예외 0)', async () 
     assert.equal(r2.polled, true);
     assert.equal(r2.handled, 0);
   } finally {
+    rm(dir);
+  }
+});
+
+test('폭주 가드: 폴링당 응답 처리 상한 20건 — 남은 건 다음 폴링이 이어받는다', async () => {
+  const dir = setupDir();
+  const many = [];
+  for (let i = 0; i < 25; i++) many.push(upd(600 + i, Number(MY_CHAT), '현황'));
+  const tg = await fakeTg(many);
+  try {
+    const r1 = await listener.pollOnce({ dataDir: dir, telegramUrl: tg.url });
+    assert.equal(r1.handled, 20, '1차 폴링 20건까지만');
+    const r2 = await listener.pollOnce({ dataDir: dir, telegramUrl: tg.url });
+    assert.equal(r2.handled, 5, '남은 5건은 2차 폴링이 처리(유실 없음)');
+    assert.equal(tg.sent.length, 25, '전체 응답 25건(중복 없음)');
+  } finally {
+    await tg.close();
     rm(dir);
   }
 });
