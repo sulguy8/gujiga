@@ -34,6 +34,13 @@ function ledgerRows(dir, name) {
   if (!fs.existsSync(d)) return [];
   return fs.readdirSync(d).flatMap((f) => fs.readFileSync(path.join(d, f), 'utf8').split('\n').filter(Boolean).map(JSON.parse));
 }
+// 시장 스냅샷(신호등) 픽스처 — 지령 034 C: KODEX 근접 알림은 신호 4/6 이상일 때만
+function writeSnap(dir, date, onCount) {
+  const sd = path.join(dir, 'market_snapshot');
+  fs.mkdirSync(sd, { recursive: true });
+  fs.writeFileSync(path.join(sd, date + '.json'), JSON.stringify({ snapshot_date: date, signals: [1, 2, 3, 4, 5, 6].map((no) => ({ no, on: no <= onCount })), weather: '중립', stage: 's1' }), 'utf8');
+}
+
 function upBars() {
   return Array.from({ length: 60 }, (_, i) => ({ close: 10000 + i * 100 }));
 }
@@ -212,6 +219,7 @@ test('척후: KODEX 근접 보고가 miniTargets에 watch kind + waiting으로 �
     state.write('positions', [], opts);
     state.write('watchlist', [{ symbol: '069500', name: 'KODEX 200', status: 'ready', entry_low: 79045, entry_high: 80635 }], opts);
     state.write('kodex_band', { date: '2026-12-04', ma20: 79839, low: 79045, high: 80635 }, opts);
+    writeSnap(dir, '2026-12-04', 4); // 신호 4/6(지령 034 C 전제)
     state.write('entry_met_tracker', { '069500': { first_date: '2026-12-01', base_price: 80000, kodex_base: 80000 } }, opts);
     const r = scout.runScout(Object.assign({}, opts, { providers: { quote: () => ({ price: 81000 }) } }));
     assert.equal(r.ran, true);
@@ -317,6 +325,7 @@ test('척후: KODEX 근접 — 상단의 +2% 이내 첫 진입 [액션 필요] 1
   try {
     state.write('kodex_band', { date: '2026-12-04', ma20: 80000, low: 79200, high: 80800 }, { dataDir: dir });
     state.write('positions', [], { dataDir: dir });
+    writeSnap(dir, '2026-12-04', 4); // 신호 4/6 — 근접 알림 전제(지령 034 C)
     const notifies = [];
     const base = {
       dataDir: dir, notify: (e) => notifies.push(e),
@@ -334,6 +343,15 @@ test('척후: KODEX 근접 — 상단의 +2% 이내 첫 진입 [액션 필요] 1
   } finally {
     rm(dir);
   }
+  // 신호 3/6(미달)이면 근접이어도 보고 없음(지령 034 C — 12/17 오판 재발 방지)
+  const dir3 = makeTmpDir();
+  try {
+    state.write('kodex_band', { date: '2026-12-04', ma20: 80000, low: 79200, high: 80800 }, { dataDir: dir3 });
+    state.write('positions', [], { dataDir: dir3 });
+    writeSnap(dir3, '2026-12-04', 3);
+    scout.runScout({ dataDir: dir3, now: '2026-12-04T10:00:00+09:00', providers: { quote: () => ({ price: 82000 }) } });
+    assert.equal(ledgerRows(dir3, 'scout_log').filter((r) => r.type === 'report' && r.condition === 'kodex_proximity').length, 0, '신호 미달 — 근접 알림 없음');
+  } finally { rm(dir3); }
   // 밖(상단 +2% 초과)이면 보고 없음
   const dir2 = makeTmpDir();
   try {
