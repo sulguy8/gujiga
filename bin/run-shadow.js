@@ -36,9 +36,13 @@ async function buildProviders() {
   }
   // 관심 성 시세(지령 037 B2): 가격대 있는 활성 관심 성만(접힌 archived 제외, 상한 6) —
   // /game·근접 판정용 캐시가 보유 성만 담겨 '시세 없음'이 뜨던 문제의 수술점. 조회 전용.
-  const watchSyms = (state.read('watchlist', {}) || [])
+  const watchAllSyms = (state.read('watchlist', {}) || [])
     .filter((w) => w.symbol && w.status !== 'archived' && (w.entry_high != null || w.symbol === '069500'))
-    .map((w) => w.symbol).filter((s) => !(s in quotes)).slice(0, 6);
+    .map((w) => w.symbol).filter((s) => !(s in quotes));
+  const watchSyms = watchAllSyms.slice(0, 6);
+  if (watchAllSyms.length > watchSyms.length) {
+    console.log(`[shadow] 관심 성 시세 상한(6) 초과 — ${watchAllSyms.length - watchSyms.length}개 수집 생략: ${watchAllSyms.slice(6).join(',')}`);
+  }
   for (const sym of watchSyms) {
     try {
       const q = await gate.query('real', 'price', [sym], gateOpts);
@@ -88,9 +92,11 @@ async function buildProviders() {
       const b = await gate.query(acct === 'real' ? 'real' : 'mock', 'balance', [], gateOpts);
       return { start_total_eval: b.total, start_cash: b.cash };
     },
-    // 실전 보유 내역(지령 037 A3 — 장부-실잔고 대조용, 조회 전용)
+    // 실전 보유 내역(지령 037 A3 — 장부-실잔고 대조용, 조회 전용).
+    // rt!=='0'(KIS 거절)이면 null — 빈 배열로 돌려주면 전 보유가 '불일치' 오탐(군사 지적 6).
     holdingsReal: async () => {
       const b = await gate.query('real', 'balance', [], gateOpts);
+      if (!b || b.rt !== '0') return null;
       return b.holdings || [];
     },
     kodexClose: () => {

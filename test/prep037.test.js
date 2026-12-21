@@ -126,15 +126,41 @@ test('B: fix-037 --apply — 관심 성 동기화(승인 가격대·초안 추�
     assert.equal(by('240810').entry_high, 72500);
     assert.equal(by('240810').stop_price, 63500);
     assert.equal(by('232140').entry_high, 14300, '와이씨 B7 가격대');
-    assert.equal(by('290550').entry_high, 29000, '디케이티 추가');
-    // 초안 3종
-    for (const s of ['403870', '080220', '005290']) {
+    assert.equal(by('232140').draft, undefined, '와이씨는 승인(초안 아님)');
+    // 초안 4종(디케이티 포함 — portfolio 상태 "관찰"이라 승인 기록 불충분, 군사 지적 4 보수 분류)
+    for (const s of ['290550', '403870', '080220', '005290']) {
       assert.ok(by(s), `초안 ${s} 추가`);
       assert.equal(by(s).draft, true, '초안 표시');
     }
+    assert.equal(by('290550').entry_high, 29000, '디케이티 가격대(초안)');
     // 접기(삭제 아님)
     assert.equal(by('007810').status, 'archived');
     assert.ok(wl.length >= 7, '행 삭제 없음');
+  } finally {
+    rm(dir);
+  }
+});
+
+test('A 오탐 가드: 같은 성 open 2건 + 체결 1건 → 1건만 닫힌다(이중 닫기 금지)', () => {
+  const dir = makeTmpDir();
+  state.write('positions', [
+    { id: 'a', account_type: 'real', symbol: '069500', qty: 1, avg_price: 89065, status: 'open', opened_at: '2026-12-04T00:00:00.000Z' },
+    { id: 'b', account_type: 'real', symbol: '069500', qty: 1, avg_price: 86000, status: 'open', opened_at: '2026-12-05T00:00:00.000Z' },
+  ], { dataDir: dir });
+  ledger.append('order_log', {
+    id: 'o1', account_type: 'real', side: 'sell', symbol: '069500', qty: 1, price: 83155,
+    status: 'filled', broker_order_no: '0000073500', created_at: '2026-12-07T00:01:05.000Z',
+    detail: { filled: 1, remain: 0, avgFill: 83915 },
+  }, { dataDir: dir });
+  try {
+    runFix(dir, true);
+    const pos = state.read('positions', { dataDir: dir });
+    const closed = pos.filter((p) => p.status === 'closed');
+    assert.equal(closed.length, 1, '체결 1건으로 1건만 닫힘');
+    assert.equal(rows(dir, 'trade_result').length, 1);
+    // 재실행해도 남은 open을 같은 체결로 닫지 않는다(close_odno 재사용 금지)
+    runFix(dir, true);
+    assert.equal(state.read('positions', { dataDir: dir }).filter((p) => p.status === 'closed').length, 1);
   } finally {
     rm(dir);
   }
@@ -182,6 +208,9 @@ test('A3: 장부-실잔고 대조 — 불일치 플래그 켜기/거두기, 자�
     assert.equal(log1.length, 1, '하루 1회 기록');
     await shadow.checkPositionBalanceMismatch('2026-12-22', opts);
     assert.equal(rows(dir, 'shadow_job_log').filter((x) => x.job === 'position_mismatch').length, 1, '같은 날 중복 기록 없음');
+    // 조회 거절(null)이면 대조 생략 — 전원 오탐 방지(군사 지적 6)
+    const r2 = await shadow.checkPositionBalanceMismatch('2026-12-23', { dataDir: dir, providers: { holdingsReal: async () => null } });
+    assert.equal(r2.checked, false, 'rt 거절(null)은 대조 생략');
     // 잔고가 맞으면 플래그를 거둔다
     holdings.push({ code: '069500', qty: 1, avg: 89065 });
     await shadow.checkPositionBalanceMismatch('2026-12-23', opts);

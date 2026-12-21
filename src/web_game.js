@@ -201,7 +201,7 @@ function renderGame(opts, query) {
   const wlAll = (g.watchlist || []).filter((w) => w.symbol);
   const wlVisible = showAll ? wlAll : wlAll.filter((w) => w.status !== 'archived');
   const archivedN = wlAll.length - wlAll.filter((w) => w.status !== 'archived').length;
-  const watchCards = wlVisible.slice(0, showAll ? 20 : 8).map((w) => {
+  const watchCards = (showAll ? wlVisible : wlVisible.slice(0, 8)).map((w) => {
     const price = quotes[w.symbol] != null ? quotes[w.symbol] : null;
     const name = symbols.nameOf(w.symbol, opts) || w.symbol;
     let low = w.entry_low; let high = w.entry_high;

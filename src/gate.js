@@ -203,7 +203,10 @@ async function runChecks(draft, env, api, opts) {
   // ④ 화이트리스트(실전 매수) · 지정가(전 주문)
   if (env === 'real' && isBuy) {
     const wl = state.read('watchlist', opts);
-    const ok = Array.isArray(wl) && wl.some((w) => w.symbol === draft.symbol && w.status !== 'excluded');
+    // 초안(draft — 미승인 후보)·접힌 성(archived — 청산·탈락)은 화이트리스트에서 제외(지령 037):
+    // 관심 성 '표시'가 실전 매수 자격이 되지 않게 — 승인(군주)이 draft 해제의 유일한 길.
+    const ok = Array.isArray(wl) && wl.some((w) => w.symbol === draft.symbol
+      && w.status !== 'excluded' && w.status !== 'archived' && w.draft !== true);
     if (!ok) return { reason: 'not_whitelisted', detail: {} };
     // ④-보강(지령 024 규칙 1): 수습(probation) 규칙 근거 출사표는 실전 차단.
     // 매도는 제외(회군 보장) — 이 블록이 실전 '매수'만이라 자동 충족.
