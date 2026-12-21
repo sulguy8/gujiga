@@ -24,6 +24,7 @@ const council = require('./council');
 const councilScore = require('./council_score');
 const symbols = require('./symbols');
 const terms = require('./ui_terms');
+const webGame = require('./web_game'); // 게임 화면 1단계(지령 036 — 보기 전용)
 
 const DEFAULT_CONFIG_PATH = path.join(__dirname, '..', 'config', 'web.json');
 const LOOPBACK = '127.0.0.1';
@@ -945,6 +946,24 @@ function start(opts) {
     if (url === '/backtest') { // 백테스트 결과(지령 021 B7 — 읽기 전용)
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
       res.end(renderBacktest(opts));
+      return;
+    }
+    // 게임 화면 1단계 '적벽 군영'(지령 036 — 보기 전용, 동결 예외 조건: 쓰기·주문 경로 0)
+    if (url === '/game') {
+      let html;
+      try {
+        html = webGame.renderGame(opts);
+      } catch (e) {
+        res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' });
+        res.end('집계 실패');
+        return;
+      }
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      res.end(html);
+      return;
+    }
+    if (url === '/game/asset') { // assets/game 그림(화이트리스트 파일명만)
+      webGame.serveAsset(new URL(req.url, 'http://x').searchParams, res);
       return;
     }
     if (url === '/' || url === '/index.html') {
