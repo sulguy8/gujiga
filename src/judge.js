@@ -54,16 +54,25 @@ function judgeSignals(inp) {
   const vix = inp.us_summary && isNum(inp.us_summary.vix) ? inp.us_summary.vix : null;
   const sox = inp.us_summary && isNum(inp.us_summary.sox) ? inp.us_summary.sox : null;
 
-  // 1. 악재 둔화 — 악재 뉴스에도 보합 이상 마감(애매하면 꺼짐 — 보수)
+  // 1. 악재 둔화 — 악재 뉴스에도 보합 이상 마감(애매하면 꺼짐 — 보수).
+  //    지령 035 B: 군사(LLM) 판정 한 줄 근거(bad_news_rationale)가 오면 근거에 덧붙인다.
+  const rat1 = typeof inp.bad_news_rationale === 'string' && inp.bad_news_rationale.trim()
+    ? ` · ${inp.bad_news_rationale.trim()}` : '';
   signals.push(inp.bad_news_resilient === true
-    ? { no: 1, on: true, basis: '악재에도 보합 이상 마감' }
-    : { no: 1, on: false, basis: '악재 둔화 미확인(보수)', missing: inp.bad_news_resilient == null || undefined });
+    ? { no: 1, on: true, basis: `악재에도 보합 이상 마감${rat1}` }
+    : {
+      no: 1, on: false,
+      basis: inp.bad_news_resilient === false && rat1 ? `악재 둔화 아님${rat1}` : '악재 둔화 미확인(보수)',
+      missing: inp.bad_news_resilient == null || undefined,
+    });
 
   // 2. VIX 종가 < 30. 미 휴장으로 직전 거래일 값을 유지한 경우 출처를 근거에 명시(군주 상책 2026-11-27)
   if (vix == null) signals.push({ no: 2, on: false, basis: 'VIX 결측(보수 꺼짐)', missing: true });
   else {
     const carry = inp.vix_carried_from ? ` (미 휴장 — ${inp.vix_carried_from} 값 유지)` : '';
-    signals.push({ no: 2, on: vix < VIX_MAX, basis: `VIX ${vix} ${vix < VIX_MAX ? '<' : '≥'} ${VIX_MAX}${carry}` });
+    // FRED 보충분은 게시 지연으로 전일이 아닐 수 있어 기준일을 근거에 명시(지령 035 군사 권고 5)
+    const asof = !carry && inp.vix_asof ? ` (FRED ${inp.vix_asof} 종가)` : '';
+    signals.push({ no: 2, on: vix < VIX_MAX, basis: `VIX ${vix} ${vix < VIX_MAX ? '<' : '≥'} ${VIX_MAX}${carry}${asof}` });
   }
 
   // 3. SOX가 장부 기준 저점을 최근 3거래일 안 깨고 반등
