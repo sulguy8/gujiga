@@ -47,7 +47,8 @@ function record(row, opts) {
   ledger.append('core_ledger', Object.assign({ id: crypto.randomUUID(), created_at: new Date().toISOString() }, row), opts);
 }
 
-// 코어 출사표 초안(지령 031 B2 — 12/15 분기 결정: 혼합 50/50, 예산 100,000원).
+// 코어 출사표 초안(지령 031 B2 — 12/15 분기 결정: 혼합 50/50. 예산은 config 정본 —
+// 12/15 100,000원(축소 적용) → 12/21 지령 039로 300,000원 복원).
 // 규칙: 보유 몫 = 예산 × mix_ratio%(hold면 100%, signal이면 신호 4/6 충족일만 100%).
 // 분할 2회 이상 — 몫을 2트랜치로 나눔. 첫 진입은 '가격대 안'(band.low ≤ 현재가 ≤ band.high×1.02)
 // 에서만 초안 생성. 주문은 군주 '실행' 뒤에만(초안·표시까지가 코드 몫).
@@ -56,12 +57,24 @@ function draftPlan(inp, opts) {
   const c = config(opts);
   if (c.mode === 'off' || !(c.budget_won > 0)) return { lines: [], draft: null };
   const { signalsOn, price, band } = inp; // band: {low, high} — KODEX 20일선 ±1%
+  // 보유 반영(지령 039 — 군주 상책): 현 보유 코어 성(KODEX)의 투입 원가(heldWon)를 코어 몫으로
+  // 세고, 남은 여력(예산 - 투입)을 계책에 표시한다. 계산만 — 자동 주문 없음(추가 매수는
+  // 출사표 + 군주 '실행'). heldWon 미전달(기존 호출)이면 종전 동작 그대로.
+  const heldWon = typeof inp.heldWon === 'number' && inp.heldWon > 0 ? inp.heldWon : 0;
+  const remainingBudget = Math.max(0, c.budget_won - heldWon);
   const holdShare = c.mode === 'hold' ? 1 : c.mode === 'mix' ? c.mix_ratio / 100 : (signalsOn >= 4 ? 1 : 0);
-  const shareWon = Math.floor(c.budget_won * holdShare);
+  const shareWonFull = Math.floor(c.budget_won * holdShare);
+  const shareWon = Math.max(0, shareWonFull - heldWon); // 보유 몫에서 투입분 차감
   const tranche = Math.floor(shareWon / 2); // 분할 2회
   const lines = [];
+  if (heldWon > 0) {
+    // 두 숫자를 병기(군사 권고 039 경미 4): 여력(예산 기준)과 지금 집행 가능한 보유 몫 잔여는 다르다
+    lines.push(`코어 보유 반영: 투입 ${won(heldWon)}원 · 남은 코어 여력 ${won(remainingBudget)}원(예산 ${won(c.budget_won)}원 기준) · 보유 몫 잔여 ${won(Math.max(0, shareWonFull - heldWon))}원`);
+  }
   if (shareWon <= 0) {
-    lines.push(`코어 몫: 신호 ${signalsOn}/6 — 현금 대기(진입 몫 0원)`);
+    lines.push(heldWon > 0
+      ? `코어 보유 몫(${won(shareWonFull)}원) 소진 — 추가 진입 대기(신호 ${signalsOn}/6)`
+      : `코어 몫: 신호 ${signalsOn}/6 — 현금 대기(진입 몫 0원)`);
     return { lines, draft: null };
   }
   // 이미 들어간 트랜치 수(core_ledger의 draft/fill 기록 기준 — 멱등은 호출자 몫 아님: 날짜별 1회 생성)
