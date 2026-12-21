@@ -157,6 +157,9 @@ async function tickBody() {
       asideRoot: cfg.aside_root,
       keysPath: process.env.GUJIGA_KIS_KEYS,
       strategistOpts: { },
+      // 지령 035: 미국장 자체 수집(FRED VIX·Stooq SOX)·이벤트 파일(신호 5) 켬 — 운영 전용 opt-in
+      usSources: true,
+      eventsPath: path.join(__dirname, '..', 'config', 'events.json'),
     });
     if (r.ran.length) console.log(`[shadow] ${new Date().toLocaleTimeString('ko-KR')} 실행: ${r.ran.join(', ')}`);
     if (r.missed.length) console.log(`[shadow] 미실행 감지(기록만): ${r.missed.map((m) => m.date + ' ' + m.job).join(', ')}`);

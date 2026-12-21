@@ -30,13 +30,32 @@ function allocations(opts) {
   return a;
 }
 
+// --- 주문 원장 읽기용 중복 제거(지령 035 E — 읽을 때만, 원장 파일은 그대로) ---
+// order_log는 설계상 한 주문이 여러 행이 된다(submitted → filled 2행 패턴, 차단 재시도 등)
+// — 이는 중복이 아니다. 여기서 거르는 것은 '완전히 같은 사건'이 두 번 찍힌 행뿐:
+// 같은 (계좌·주문번호·방향·상태·종목·수량·가격)의 둘째 이후 행. 주문번호 없는 행(차단 등)은 보존.
+// ledger.js에 두지 않는 이유: 원장 모듈은 'append만 노출' 불변식(TST-001)을 지킨다.
+function dedupeOrders(rows) {
+  const seen = new Set();
+  const out = [];
+  for (const r of rows || []) {
+    if (!r || !r.broker_order_no) { out.push(r); continue; }
+    const key = `${r.account_type}|${r.broker_order_no}|${r.side}|${r.status}|${r.symbol}|${r.qty}|${r.price}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(r);
+  }
+  return out;
+}
+
 function readOrderLog(opts) {
   const d = paths.ledgerDir(paths.resolveDataDir(opts), 'order_log');
   if (!fs.existsSync(d)) return [];
-  return fs.readdirSync(d)
+  // 완전 동일 사건의 이중 기록 방어(지령 035 E): 읽을 때만 거른다 — 원장 파일은 그대로.
+  return dedupeOrders(fs.readdirSync(d)
     .filter((f) => f.endsWith('.jsonl'))
     .flatMap((f) => fs.readFileSync(path.join(d, f), 'utf8').split('\n').filter(Boolean).map(JSON.parse))
-    .sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)));
+    .sort((a, b) => String(a.created_at).localeCompare(String(b.created_at))));
 }
 
 // --- 재계산(저장값 신뢰 금지): 체결 흐름에서 나라별 현금·보유·실현손익 복원 ---
@@ -252,4 +271,4 @@ function migrateMockPortfolio(srcPath, opts) {
   return Object.assign({}, counts);
 }
 
-module.exports = { NATIONS, allocations, computeLedger, saveLedger, checkIntegrity, weeklyReport, saveWeeklyReport, migrateMockPortfolio };
+module.exports = { NATIONS, allocations, computeLedger, saveLedger, checkIntegrity, weeklyReport, saveWeeklyReport, migrateMockPortfolio, dedupeOrders };

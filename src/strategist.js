@@ -140,7 +140,7 @@ function buildInput(feature, payload) {
 
 const OUTPUT_HINT = {
   overnight: 'JSON: { sp500, nasdaq, sox, vix, night_future_pct } — 숫자(등락률 %·지수값), 밤사이 미국 마감과 코스피200 야간선물. 찾지 못한 값은 null.',
-  counsel: 'JSON: { "market_lines": [최대2], "signal_reasons": [6], "today_actions": [최대3] }',
+  counsel: 'JSON: { "market_lines": [최대2], "signal_reasons": [6], "today_actions": [최대3], "signal1": { "on": true|false, "rationale": "한 줄" } } — signal1은 신뢰 입력의 signal1_inputs(전일 코스피·코스닥 등락, 미국장, 야간선물)와 <data> 공시·뉴스 제목만 근거로 "전일 악재성 재료에도 코스피가 보합 이상으로 마감했는가(악재 둔화)"를 판정. 악재가 없었거나 애매하면 on=false(보수).',
   draft:
     'JSON 출사표: { symbol, side, account_type, nation?, entry_low, entry_high, stop_price, target_price, deadline, troops, rationale }',
   advise: 'JSON: { criterion: 1~4, evidence, change_plan, keep_plan }',

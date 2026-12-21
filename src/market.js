@@ -22,6 +22,8 @@ const gate = require('./gate');
 const state = require('./state');
 const strategist = require('./strategist');
 const paths = require('./paths');
+const usMarket = require('./us_market');
+const events = require('./events');
 const { kstParts } = require('./kst');
 
 const KOSPI_INDEX_CODE = '0001';
@@ -39,7 +41,11 @@ async function dailyKospi(opts) {
   const chg5dPct = closes.length >= 6
     ? Math.round(((close / closes[closes.length - 6]) - 1) * 1000) / 10
     : null;
-  return { close, ma20, chg5dPct, bars: bars.length, source: 'kis_j' };
+  // 전일 등락(지령 035 B — 신호 1 LLM 입력). 봉 배열은 신호 5 통과 판정에도 쓴다.
+  const chg1dPct = closes.length >= 2
+    ? Math.round(((close / closes[closes.length - 2]) - 1) * 1000) / 10
+    : null;
+  return { close, ma20, chg5dPct, chg1dPct, bars: bars.length, barsArr: bars.map((b) => ({ date: b.date, close: b.close })), source: 'kis_j' };
 }
 
 // ② 네이버 m.stock '지수' API(장중) — 참고용 고정. 판정 입력 금지.
@@ -134,17 +140,28 @@ async function collect(opts) {
   };
 
   // ① KIS 지수 일봉 — 실패해도 선진행(군의 비블로킹, 결측 보수 판정)
+  let kospiBars = null; // 신호 5 통과 판정·신호 1 입력(전일 등락)용 — [{date, close}]
   try {
     const k = await dailyKospi(opts);
     judgeInputs.kospi_close = k.close;
     judgeInputs.kospi_ma20 = k.ma20;
     judgeInputs.kospi_5d_pct = k.chg5dPct; // 선발대 과열 금지 조건(지령 024) — 신호 판정엔 미사용
+    judgeInputs.kospi_chg1d_pct = k.chg1dPct; // 전일 등락(신호 1 LLM 입력 — 지령 035 B)
+    kospiBars = k.barsArr;
     sources.kospi_close = 'kis_j';
     sources.kospi_ma20 = 'kis_j';
     if (k.ma20 == null) missing.push('kospi_ma20');
   } catch (e) {
     missing.push('kospi_close', 'kospi_ma20');
   }
+
+  // 코스닥 전일 등락(신호 1 LLM 입력 — 지령 035 B). 실패해도 null(신호 판정엔 미사용).
+  try {
+    const kq = await gate.query('real', 'dailyIndexCandle', ['1001', 10], opts);
+    if (kq && kq.length >= 2) {
+      judgeInputs.kosdaq_chg1d_pct = Math.round(((kq[kq.length - 1].close / kq[kq.length - 2].close) - 1) * 1000) / 10;
+    }
+  } catch (e) { /* 결측 — 신호 1 입력에서 제외 */ }
 
   // ③ 밤사이 웹 검색(1회 캐시)
   const on = await overnightWeb(date, opts);
@@ -154,15 +171,46 @@ async function collect(opts) {
     sources.us_summary = 'websearch';
     sources.night_future_pct = 'websearch';
     if (on.night_future_pct == null) missing.push('night_future_pct');
-    // VIX 휴장 유지(군주 상책 2026-11-27): 당일 null이면 직전 거래일 값(최대 3거래일)
-    const carried = carryVix(on, date, opts);
-    if (carried) {
-      judgeInputs.us_summary = Object.assign({}, judgeInputs.us_summary, { vix: carried.vix });
-      judgeInputs.vix_carried_from = carried.from;
-      sources.vix = `carried(${carried.from})`;
-    }
   } else {
     missing.push('night_future_pct', 'us_summary');
+  }
+
+  // ⑤ 미국장 자체 수집(지령 035 A — Aside 졸업): 웹 검색이 못 채운 VIX·SOX만 보충.
+  //    VIX=FRED(키 필요), SOX=Stooq. 실패 시 결측 유지(보수), 날짜별 재시도 상한.
+  //    opt-in: 운영(bin/run-shadow)이 usSources:true로 켠다 — 기본 꺼짐(테스트·오프라인 무해).
+  const usOn = opts.usSources === true;
+  const vixMissing = !judgeInputs.us_summary || judgeInputs.us_summary.vix == null;
+  const soxMissing = !judgeInputs.us_summary || judgeInputs.us_summary.sox == null;
+  if (usOn && (vixMissing || soxMissing)) {
+    try {
+      const us = await usMarket.collectUs(date, opts);
+      if (us) {
+        if (vixMissing && us.vix && us.vix.value != null) {
+          judgeInputs.us_summary = Object.assign({}, judgeInputs.us_summary || {}, { vix: us.vix.value });
+          sources.vix = `fred_vixcls(${us.vix.asof})`;
+        }
+        if (soxMissing && us.sox && us.sox.close != null) {
+          judgeInputs.us_summary = Object.assign({}, judgeInputs.us_summary || {}, { sox: us.sox.close });
+          judgeInputs.sox_recent3_low = us.sox.recent3_low;
+          sources.sox = `stooq_sox(${us.sox.asof})`;
+          sources.sox_recent3_low = 'stooq_sox';
+        }
+        // 웹 검색 전체 결측이었어도 일부를 채웠으면 'us_summary' 통째 결측 표시는 거둔다
+        if (judgeInputs.us_summary != null) {
+          const i = missing.indexOf('us_summary');
+          if (i >= 0) missing.splice(i, 1);
+        }
+      }
+    } catch (e) { /* 수집 실패 — 결측 유지(보수) */ }
+  }
+
+  // VIX 휴장 유지(군주 상책 2026-11-27): 웹·FRED 모두 당일 값이 없으면 직전 거래일
+  // overnight 캐시 값(최대 3거래일). 우선순위: 웹 > FRED > 휴장 유지.
+  const carried = carryVix({ us_summary: judgeInputs.us_summary || {} }, date, opts);
+  if (carried) {
+    judgeInputs.us_summary = Object.assign({}, judgeInputs.us_summary, { vix: carried.vix });
+    judgeInputs.vix_carried_from = carried.from;
+    sources.vix = `carried(${carried.from})`;
   }
 
   // ④ 외국인 — 필드명·날짜 모두 실관찰 확인(2026-11-25) → 정상 판정. 실패 시 결측(대체 금지).
@@ -182,20 +230,35 @@ async function collect(opts) {
     missing.push('foreign_net_days');
   }
 
-  // 장부 값: 기준 저점·이벤트 캘린더(사람 관리)
+  // 장부 값: 기준 저점(사람 관리) — 3일 최저는 Stooq 계산값 우선, 없으면 장부(sox_window 루틴)
   const reentry = state.read('reentry_record', opts);
   if (reentry && reentry.sox_base_low != null) {
     judgeInputs.sox_base_low = reentry.sox_base_low;
     judgeInputs.sox_base_low_date = reentry.sox_base_low_date || null;
-    // SOX 최근 3거래일 최저도 재진입 기록(장부)에서 — 루틴이 갱신, 없으면 신호 3 보수 꺼짐
-    judgeInputs.sox_recent3_low = reentry.sox_recent3_low != null ? reentry.sox_recent3_low : null;
-    if (judgeInputs.sox_recent3_low == null) missing.push('sox_recent3_low');
+    if (judgeInputs.sox_recent3_low == null) {
+      judgeInputs.sox_recent3_low = reentry.sox_recent3_low != null ? reentry.sox_recent3_low : null;
+      if (judgeInputs.sox_recent3_low == null) missing.push('sox_recent3_low');
+    }
   } else {
     missing.push('sox_base_low');
   }
-  const cal = state.read('event_calendar', opts);
-  if (cal && Array.isArray(cal.events)) judgeInputs.event_calendar = cal.events;
-  else missing.push('event_calendar');
+
+  // 이벤트 캘린더: config/events.json 우선(지령 035 D — 신호 5 입력 파일화).
+  // opt-in: 운영(bin/run-shadow)이 eventsPath로 켠다 — 미지정이면 종전 수동 입력
+  // (state event_calendar + signal_inputs) 폴백이라 기존 테스트·경로에 무해.
+  const evList = opts.eventsPath ? events.loadEvents(opts) : null;
+  if (evList) {
+    const ev = events.judgeEventInputs(date, evList, kospiBars, opts);
+    judgeInputs.event_within_2d = ev.event_within_2d;
+    judgeInputs.post_event_drop_pct = ev.post_event_drop_pct;
+    judgeInputs.event_calendar = ev.upcoming;
+    sources.event_calendar = 'config_events';
+    if (ev.post_event_drop_pct == null && ev.event_within_2d === false) missing.push('post_event_drop_pct');
+  } else {
+    const cal = state.read('event_calendar', opts);
+    if (cal && Array.isArray(cal.events)) judgeInputs.event_calendar = cal.events;
+    else missing.push('event_calendar');
+  }
 
   // ② 장중 지수(참고용) — judgeInputs 밖에 둔다
   const intraday = await intradayNaver(opts);
@@ -234,6 +297,9 @@ function saveSnapshot(collected, judgment, opts) {
     weather: judgment.weather,
     signals: judgment.signals || [],
     stage: judgment.stage,
+    // 신호 1 출처·Aside 비교값(지령 035 B — 자체 판정 전환 뒤 정답지 대조용)
+    signal1_source: collected.judgeInputs.signal1_source || undefined,
+    signal1_aside: collected.judgeInputs.signal1_aside != null ? collected.judgeInputs.signal1_aside : undefined,
     sources: collected.sources,
     unverified: collected.unverified || [],
     missing: [...new Set([...(collected.missing || []), ...((judgment.missing) || [])])],

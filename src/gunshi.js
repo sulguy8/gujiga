@@ -151,18 +151,19 @@ const STAGE_KO = { wait: '대기', s1: '1차', s2: '2차', s3: '3차', halt: '�
 async function morningCouncil(opts) {
   const collected = await market.collect(opts);
 
-  // 신호 1(악재 둔화)·5(이벤트) 입력 자리: state 'signal_inputs' — 없으면 보수 꺼짐(judge가 처리)
+  // 수동 입력 자리(state 'signal_inputs'): 신호 5는 config/events.json 계산(collect)이 우선,
+  // 파일 없을 때만 수동 폴백. 신호 1의 Aside 복사값은 입력에 쓰지 않고 '비교용'으로만
+  // 스냅샷에 남긴다(지령 035 B — 자체 판정 전환).
   const manual = state.read('signal_inputs', opts) || {};
-  const judgeIn = Object.assign({}, collected.judgeInputs, {
-    bad_news_resilient: manual.bad_news_resilient,
-    event_within_2d: manual.event_within_2d,
-    post_event_drop_pct: manual.post_event_drop_pct,
-  });
+  const judgeInBase = Object.assign({}, collected.judgeInputs);
+  if (judgeInBase.event_within_2d === undefined) judgeInBase.event_within_2d = manual.event_within_2d;
+  if (judgeInBase.post_event_drop_pct === undefined) judgeInBase.post_event_drop_pct = manual.post_event_drop_pct;
 
   const history = judge.getStageHistory(opts);
-  const j = judge.judgeAll(judgeIn, history);
-  judge.recordStage(j.stage, opts);
-  const snapshotFile = market.saveSnapshot(collected, j, opts);
+
+  // 예비 판정(신호 1 보수 꺼짐): LLM에 보여줄 수치·책사단 입력을 만들기 위한 것.
+  // 신호 1 확정은 counsel 응답 후 본판정에서 — counsel '한 호출'에 편승(호출 수 증가 0, 지령 035 B).
+  const prelim = judge.judgeAll(Object.assign({}, judgeInBase, { bad_news_resilient: null }), history);
 
   // 책사단 편승(ARC-010 / 지령 013): 안건이 주입되면 counsel '같은 호출'에 4목소리를 함께
   // 요구한다 — 별도 AI 회차 0, 상한(8회) 집계도 이 한 번에 공유. 안건 없으면 책사단 생략.
@@ -170,18 +171,25 @@ async function morningCouncil(opts) {
   for (const a of agendas) {
     // 법정(수급) 입력: 군의가 방금 수집한 시장 전체 외국인 연속 일수를 보강(제한 판정)
     a.inputs = a.inputs || {};
-    if (a.inputs.marketForeignStreak === undefined && typeof judgeIn.foreign_net_days === 'number') {
-      a.inputs.marketForeignStreak = judgeIn.foreign_net_days;
+    if (a.inputs.marketForeignStreak === undefined && typeof judgeInBase.foreign_net_days === 'number') {
+      a.inputs.marketForeignStreak = judgeInBase.foreign_net_days;
     }
   }
 
   // LLM 해석 — 신뢰 입력은 판정값·수치만(장부·계좌 없음)
   const llmData = {
-    weather: j.weather, stage: j.stage,
-    night_future_pct: judgeIn.night_future_pct,
-    us_summary: judgeIn.us_summary,
-    kospi_close: judgeIn.kospi_close, kospi_ma20: judgeIn.kospi_ma20,
-    signals: j.signals.map((s) => ({ no: s.no, on: s.on, basis: s.basis })),
+    weather: prelim.weather, stage: prelim.stage,
+    night_future_pct: judgeInBase.night_future_pct,
+    us_summary: judgeInBase.us_summary,
+    kospi_close: judgeInBase.kospi_close, kospi_ma20: judgeInBase.kospi_ma20,
+    signals: prelim.signals.map((s) => ({ no: s.no, on: s.on, basis: s.basis })),
+    // 신호 1 판정 입력(지령 035 B): 전일 등락·미국장·야간선물 — 공시 제목은 아래 <data>로
+    signal1_inputs: {
+      kospi_chg1d_pct: judgeInBase.kospi_chg1d_pct != null ? judgeInBase.kospi_chg1d_pct : null,
+      kosdaq_chg1d_pct: judgeInBase.kosdaq_chg1d_pct != null ? judgeInBase.kosdaq_chg1d_pct : null,
+      us_summary: judgeInBase.us_summary,
+      night_future_pct: judgeInBase.night_future_pct,
+    },
   };
   if (agendas.length > 0) {
     llmData.council_agendas = agendas.map((a) => ({
@@ -190,10 +198,17 @@ async function morningCouncil(opts) {
       disclosures: a.inputs && Array.isArray(a.inputs.disclosures) ? a.inputs.disclosures : undefined,
     }));
   }
+  // 신호 1 외부 자료: 당일 수집된 DART 공시 제목(있으면) — <data> 블록으로 격리(인젝션 방지).
+  // 무료 뉴스 헤드라인은 고정 소스 부재로 생략(수집되면 같은 자리에 추가).
+  const dartState = state.read('dart_disclosures', opts);
+  const external = dartState && Array.isArray(dartState.items) && dartState.items.length > 0
+    ? [`당일 수집 공시 제목(${dartState.date}): ` + dartState.items.slice(0, 20).map((i) => i.title).join(' / ')]
+    : undefined;
+
   let marketLines = null;
   let todayActions = null;
   let counselUsed = false;
-  const res = strategist.call('counsel', { data: llmData, councilRequested: agendas.length > 0 }, opts.strategistOpts || opts);
+  const res = strategist.call('counsel', { data: llmData, external, councilRequested: agendas.length > 0 }, opts.strategistOpts || opts);
   if (res.ok && res.data) {
     const outText = JSON.stringify([res.data.market_lines, res.data.today_actions]);
     const check = verifyNumbers(outText, llmData);
@@ -205,6 +220,33 @@ async function morningCouncil(opts) {
       logGunshi('number_mismatch', 'counsel', { bad: check.bad }, opts);
     }
   }
+
+  // --- 신호 1 확정(지령 035 B): LLM 판정 — 실패·불리언 아님·숫자 불일치면 꺼짐(보수) ---
+  let signal1 = { on: false, source: 'conservative_off', rationale: null };
+  if (res.ok && res.data && res.data.signal1 && typeof res.data.signal1.on === 'boolean') {
+    const s1 = res.data.signal1;
+    const chk1 = verifyNumbers(JSON.stringify(s1), llmData);
+    if (chk1.ok) {
+      signal1 = {
+        on: s1.on, source: 'llm',
+        rationale: typeof s1.rationale === 'string' ? s1.rationale.slice(0, 120) : null,
+      };
+    } else {
+      logGunshi('number_mismatch', 'signal1', { bad: chk1.bad }, opts);
+    }
+  } else {
+    logGunshi('signal1_conservative', 'counsel', { reason: res.ok ? 'signal1_missing_or_invalid' : (res.reason || 'degraded') }, opts);
+  }
+
+  // 본판정 + 기록. Aside 복사값(manual.bad_news_resilient)은 스냅샷에 비교용으로만 싣는다.
+  const judgeIn = Object.assign({}, judgeInBase, {
+    bad_news_resilient: signal1.on, bad_news_rationale: signal1.rationale,
+  });
+  const j = judge.judgeAll(judgeIn, history);
+  judge.recordStage(j.stage, opts);
+  collected.judgeInputs.signal1_source = signal1.source;
+  collected.judgeInputs.signal1_aside = manual.bad_news_resilient != null ? manual.bad_news_resilient : null;
+  const snapshotFile = market.saveSnapshot(collected, j, opts);
 
   // ---- spec_morning 6장 형식(15줄 이내·이모지·em dash 금지) ----
   const onN = j.signals.filter((s) => s.on).length;
