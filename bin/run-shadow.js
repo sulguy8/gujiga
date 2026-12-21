@@ -34,6 +34,17 @@ async function buildProviders() {
       quotes[p.symbol] = q.price;
     } catch (e) { /* 결측 — scout이 실패 처리 */ }
   }
+  // 관심 성 시세(지령 037 B2): 가격대 있는 활성 관심 성만(접힌 archived 제외, 상한 6) —
+  // /game·근접 판정용 캐시가 보유 성만 담겨 '시세 없음'이 뜨던 문제의 수술점. 조회 전용.
+  const watchSyms = (state.read('watchlist', {}) || [])
+    .filter((w) => w.symbol && w.status !== 'archived' && (w.entry_high != null || w.symbol === '069500'))
+    .map((w) => w.symbol).filter((s) => !(s in quotes)).slice(0, 6);
+  for (const sym of watchSyms) {
+    try {
+      const q = await gate.query('real', 'price', [sym], gateOpts);
+      quotes[sym] = q.price;
+    } catch (e) { /* 결측 — 화면은 '시세 없음' 유지 */ }
+  }
   // 최근 시세 캐시(지령 015): 현황판이 '읽기 전용'으로 평가·성벽 거리를 계산할 수 있게
   // 그림자가 방금 조회한 시세를 기준 시각과 함께 남긴다(쓰는 쪽은 그림자뿐).
   if (Object.keys(quotes).length > 0) {
@@ -76,6 +87,11 @@ async function buildProviders() {
     accountSnapshot: async (acct) => {
       const b = await gate.query(acct === 'real' ? 'real' : 'mock', 'balance', [], gateOpts);
       return { start_total_eval: b.total, start_cash: b.cash };
+    },
+    // 실전 보유 내역(지령 037 A3 — 장부-실잔고 대조용, 조회 전용)
+    holdingsReal: async () => {
+      const b = await gate.query('real', 'balance', [], gateOpts);
+      return b.holdings || [];
     },
     kodexClose: () => {
       if (!kodexBar) throw new Error('KODEX 종가 결측');

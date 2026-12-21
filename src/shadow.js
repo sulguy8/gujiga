@@ -424,6 +424,46 @@ async function watchRealRetreats(date, opts) {
   if (changed) state.write('positions', positions, opts);
 }
 
+// --- 보유 장부 vs KIS 실잔고 대조(지령 037 A3 — 유령 성 재발 방지) ---
+// 아침 1회: open 실전 포지션마다 실잔고(holdings)에 같은 성·수량이 있는지 보고,
+// 불일치면 balance_mismatch 플래그만 켠다(화면 경고용 — 자동 정정 금지, 정정은 군주가
+// bin/fix 스크립트로). 일치로 돌아오면 플래그를 거둔다. 하루 1회 기록(멱등).
+async function checkPositionBalanceMismatch(date, opts) {
+  if (!opts.providers || !opts.providers.holdingsReal) return { checked: false };
+  let holdings;
+  try {
+    holdings = await opts.providers.holdingsReal();
+  } catch (e) {
+    return { checked: false, reason: 'balance_failed' }; // 조회 실패 — 플래그 유지(다음 날 재시도)
+  }
+  if (!Array.isArray(holdings)) return { checked: false, reason: 'bad_shape' };
+  const positions = state.read('positions', opts) || [];
+  let changed = false;
+  const mismatches = [];
+  for (const p of positions) {
+    if (p.status !== 'open' || p.account_type !== 'real') continue;
+    const h = holdings.find((x) => x.code === p.symbol);
+    const ok = !!h && h.qty >= p.qty;
+    const flag = !ok;
+    if (p.balance_mismatch !== flag) {
+      p.balance_mismatch = flag;
+      changed = true;
+    }
+    if (flag) mismatches.push({ symbol: p.symbol, qty: p.qty, held: h ? h.qty : 0 });
+  }
+  if (changed) state.write('positions', positions, Object.assign({ message: 'state: 잔고 대조 플래그 갱신(지령 037)' }, opts));
+  const log = readLog(paths.resolveDataDir(opts), 'shadow_job_log');
+  if (mismatches.length > 0 && !log.some((r) => r.job === 'position_mismatch' && r.date === date)) {
+    logJob('note', 'position_mismatch', date, opts, { mismatches });
+    await send(opts, {
+      kind: 'position_mismatch',
+      title: `${decisionClass.prefix('stop_approach')} 장부-실잔고 불일치 ${mismatches.length}건`,
+      body: mismatches.map((m) => `${m.symbol} 장부 ${m.qty}주 vs 실보유 ${m.held}주`).join(' · ') + ' - 자동 정정 없음, 정정 스크립트는 군주 실행',
+    });
+  }
+  return { checked: true, mismatches };
+}
+
 // --- 신호1(악재 둔화) Aside 연동(군주 상책 2026-11-27 — 그림자 기간 한시) ---
 // Aside reports/<date>.json의 군의 판정(signals_on)에 1이 있으면 signal_inputs.bad_news_resilient를
 // 갱신한다. Aside 파일은 읽기만(쓰기 0), 기록은 우리 장부(state)에만. 당일 파일 없으면 기존 값 유지.
@@ -874,6 +914,9 @@ async function runOnce(opts) {
       logJob(minutes > toMin('08:35') ? 'late' : 'run', 'snapshot_0830', date, opts, r.errors.length ? { errors: r.errors } : {});
       ran.push('snapshot_0830');
 
+      // 장부-실잔고 대조(지령 037 A3 — 유령 성 재발 방지): 아침 1회, 플래그만(자동 정정 없음)
+      try { await checkPositionBalanceMismatch(date, opts); } catch (e) { /* 대조 실패는 아침 흐름을 막지 않는다 */ }
+
       // 기준선: KODEX 200 전일 KRX 종가(공급자 주입) → recordDay(멱등·결측 표시)
       if (opts.providers.kodexClose) {
         try {
@@ -1133,4 +1176,4 @@ async function runOnce(opts) {
   return { trading: true, date, ran, missed };
 }
 
-module.exports = { runOnce, updateSoxWindow, compareWithAside, watchSorties, runSnapshot, syncSignal1FromAside, buildCouncilAgendas, JOBS };
+module.exports = { runOnce, updateSoxWindow, compareWithAside, watchSorties, watchRealRetreats, runSnapshot, syncSignal1FromAside, buildCouncilAgendas, checkPositionBalanceMismatch, JOBS };
