@@ -68,15 +68,33 @@ async function main() {
   // ---- A. 유령 성 ----
   const positions = state.read('positions', opts) || [];
   const orders = readOrderLog(dataDir);
+  // 이미 회군 기록이 있는 체결(close_key) — 그 체결은 닫힌 포지션 몫이라 재사용 금지
+  const usedCloseKeys = new Set();
+  const trDir = paths.ledgerDir(dataDir, 'trade_result');
+  if (fs.existsSync(trDir)) {
+    for (const f of fs.readdirSync(trDir)) {
+      if (!f.endsWith('.jsonl')) continue;
+      for (const line of fs.readFileSync(path.join(trDir, f), 'utf8').split('\n')) {
+        if (!line.trim()) continue;
+        const k = JSON.parse(line).close_key;
+        if (k) usedCloseKeys.add(k);
+      }
+    }
+  }
   const plans = [];
+  const usedFills = new Set(); // 같은 성 open이 2건일 때 체결 1건이 두 포지션을 닫는 오탐 방지
   for (const p of positions) {
     if (p.status !== 'open' || p.account_type !== 'real') continue;
     // 개장 이후의 전량 매도 체결(같은 성·filled·수량 충족). 같은 날 재매수한 현 보유와
     // 섞이지 않게 '그 체결보다 뒤에 열린 포지션'은 제외한다(opened_at < 체결 시각).
+    // 이미 trade_result에 기록된 체결(close_key 존재)은 다른(이미 닫힌) 포지션 몫 — 제외.
     const fill = orders.find((r) => r.account_type === 'real' && r.side === 'sell' && r.status === 'filled'
       && r.symbol === p.symbol && r.created_at > (p.opened_at || '')
+      && !usedFills.has(r.broker_order_no)
+      && !usedCloseKeys.has(`real:${r.broker_order_no}`)
       && (r.detail && r.detail.filled != null ? r.detail.filled : r.qty) >= p.qty);
     if (!fill) continue;
+    usedFills.add(fill.broker_order_no);
     const avgFill = fill.detail && fill.detail.avgFill != null ? fill.detail.avgFill : fill.price;
     const pnl = Math.round((avgFill - p.avg_price) * p.qty);
     plans.push({ p, fill, avgFill, pnl });

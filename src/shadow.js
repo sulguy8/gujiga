@@ -527,6 +527,9 @@ async function buildCouncilAgendas(date, opts) {
   for (const w of (state.read('watchlist', opts) || [])) {
     if (entries >= 2) break; // 관심 성 최대 2개(지령 013)
     if (w.status === 'excluded' || w.entry_low == null || w.entry_high == null) continue;
+    // 초안(미승인 후보)·접힌 성은 안건 제외(지령 037 B1·B3): 초안은 '표시 전용' —
+    // 승인 전에 책사 안건·부대 모의 초안 대상이 되면 안 된다(동결: 새 판단 대상 추가 금지).
+    if (w.draft === true || w.status === 'archived') continue;
     const price = quoteOf(w.symbol);
     if (price == null) continue;
     if (price < w.entry_low * 0.97 || price > w.entry_high * 1.03) continue;
@@ -570,7 +573,8 @@ async function buildCouncilAgendas(date, opts) {
       return n;
     };
     const wlFull = state.read('watchlist', opts) || [];
-    const watchAll = wlFull.filter((w) => w.status !== 'excluded' && w.entry_low != null && w.entry_high != null && !openSymbols.has(w.symbol));
+    const watchAll = wlFull.filter((w) => w.status !== 'excluded' && w.status !== 'archived' && w.draft !== true
+      && w.entry_low != null && w.entry_high != null && !openSymbols.has(w.symbol)); // 초안·접힌 성은 추적도 제외(지령 037)
 
     // 조건 충족 자동 표시(지령 025 A2): 군사는 gujiga-data에 쓸 권한이 없으므로 군의가 직접
     // B7(차트 점수 4점 이상 + 매수 금지 필터 없음)·C4(20일선 회복 + 하락 둔화)를 계산해
