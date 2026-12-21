@@ -952,7 +952,8 @@ function start(opts) {
     if (url === '/game') {
       let html;
       try {
-        html = webGame.renderGame(opts);
+        const q = new URL(req.url, 'http://x').searchParams;
+        html = webGame.renderGame(opts, { all: q.get('all') });
       } catch (e) {
         res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' });
         res.end('집계 실패');

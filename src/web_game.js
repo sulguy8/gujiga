@@ -146,7 +146,8 @@ function stars(rate) {
 }
 
 // ---- 렌더 ----
-function renderGame(opts) {
+// query(선택): { all: '1' } — 접힌 관심 성 펼침(GET 쿼리, 보기 전용)
+function renderGame(opts, query) {
   const g = gather(opts || {});
   const now = (opts && opts.now) ? new Date(opts.now) : new Date();
   const { date, minutes } = kstParts(now);
@@ -180,10 +181,12 @@ function renderGame(opts) {
     const dday = p.deadline && /^\d{4}-\d{2}-\d{2}$/.test(p.deadline)
       ? Math.round((new Date(`${p.deadline}T00:00:00`) - new Date(`${date}T00:00:00`)) / 864e5) : null;
     const tone = pnlPct == null ? 'flat' : pnlPct >= 0 ? 'gain' : 'loss';
+    // 잔고 불일치 경고(지령 037 A3): 그림자 아침 대조가 켠 플래그 — 표시만, 자동 정정 없음
+    const warn = p.balance_mismatch === true ? '<span class="badge badge-warn">잔고 불일치 - 정정 필요(자동 정정 없음)</span>' : '';
     return `<div class="card castle ${tone}">
       ${assetOrSvg(`castle_${p.symbol}.png`, SVG.castle(pnlPct == null ? '#6b7280' : pnlPct >= 0 ? '#2f8f5b' : '#c0453a'), 'castle-img', name)}
       <div class="castle-body">
-        <div class="t">${esc(name)} <span class="sub">${esc(p.symbol)} · ${p.account_type === 'real' ? '실전' : '모의'} ${esc(String(p.qty))}주</span></div>
+        <div class="t">${esc(name)} <span class="sub">${esc(p.symbol)} · ${p.account_type === 'real' ? '실전' : '모의'} ${esc(String(p.qty))}주</span>${warn}</div>
         <div class="row">현재 ${price != null ? won(price) : '시세 없음'} · 평단 ${won(p.avg_price)}${pnlPct != null ? ` · <b class="${tone}">${pnlPct >= 0 ? '+' : ''}${num(pnlPct)}%</b>` : ''}</div>
         <div class="row">성벽 ${won(p.stop_price)}${wallPct != null ? ` (여유 ${num(wallPct)}%)` : ''} · 깃발 ${won(p.target_price)}${dday != null ? ` · 기한 D${dday >= 0 ? '-' + dday : '+' + (-dday)}` : ''}</div>
         ${prog != null ? `<div class="bar"><i style="width:${num(prog, 0)}%"></i><span>깃발까지 ${num(prog, 0)}%</span></div>` : '<div class="row dim">진행 막대: 성벽·깃발·시세 필요</div>'}
@@ -192,7 +195,13 @@ function renderGame(opts) {
   }).join('') || '<div class="empty">출병 중인 성 없음(전군 본진 대기)</div>';
 
   // --- 관심 성(안개) ---
-  const watchCards = (g.watchlist || []).filter((w) => w.symbol).slice(0, 8).map((w) => {
+  // 접기(지령 037 B3): 청산·탈락 성(status 'archived')은 기본 숨김 — '전체 보기'(?all=1)로 펼침.
+  // 장부 삭제 아님(표시만). 미승인 후보(draft)는 '초안' 배지로 구분.
+  const showAll = !!(query && query.all === '1');
+  const wlAll = (g.watchlist || []).filter((w) => w.symbol);
+  const wlVisible = showAll ? wlAll : wlAll.filter((w) => w.status !== 'archived');
+  const archivedN = wlAll.length - wlAll.filter((w) => w.status !== 'archived').length;
+  const watchCards = (showAll ? wlVisible : wlVisible.slice(0, 8)).map((w) => {
     const price = quotes[w.symbol] != null ? quotes[w.symbol] : null;
     const name = symbols.nameOf(w.symbol, opts) || w.symbol;
     let low = w.entry_low; let high = w.entry_high;
@@ -203,12 +212,21 @@ function renderGame(opts) {
     if (price != null && high != null) distPct = ((price / high) - 1) * 100; // 상단까지 거리(+면 위)
     // 안개 농도: 가격대에서 멀수록 짙게(거리 0% = 안개 걷힘)
     const fog = distPct == null ? 0.75 : Math.max(0.08, Math.min(0.85, Math.abs(distPct) / 12));
+    const badges = [
+      w.draft ? '<span class="badge badge-draft">초안(미승인)</span>' : '',
+      w.status === 'archived' ? '<span class="badge badge-arch">접힘(청산·탈락)</span>' : '',
+    ].join('');
     return `<div class="card watch"><div class="fog" style="opacity:${fog.toFixed(2)}"></div>
-      <div class="t">${esc(name)} <span class="sub">${esc(w.symbol)}</span></div>
+      <div class="t">${esc(name)} <span class="sub">${esc(w.symbol)}</span>${badges}</div>
       <div class="row">${low != null && high != null ? `길목 ${won(low)}~${won(high)}` : '길목(가격대) 미지정'}</div>
       <div class="row">${price != null ? `현재 ${won(price)}` : '시세 없음'}${distPct != null ? ` · 상단까지 ${distPct >= 0 ? '+' : ''}${num(distPct)}%` : ''}</div>
     </div>`;
   }).join('') || '<div class="empty">관심 성 없음</div>';
+  const watchFoot = archivedN > 0
+    ? (showAll
+      ? `<div class="row dim"><a href="/game">접힌 성 ${archivedN}개 숨기기</a></div>`
+      : `<div class="row dim">접힌 성 ${archivedN}개(청산·탈락) · <a href="/game?all=1">전체 보기</a></div>`)
+    : '';
 
   // --- 병력 막대(1만원 = 병사 1명, 실전 계좌) ---
   let troopsHtml = '<div class="empty">잔고 스냅샷 없음(정보 없음)</div>';
@@ -315,6 +333,10 @@ main{display:grid;grid-template-columns:2fr 1.4fr 1.2fr;gap:14px;padding:14px 18
 .troopbar .out{display:block;height:100%;background:var(--red)}
 .chip{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:4px}
 .chip-out{background:var(--red)} .chip-home{background:#2f8f5b}
+.badge{font-size:10px;border-radius:6px;padding:1px 6px;margin-left:6px;vertical-align:middle}
+.badge-warn{background:#5a2420;color:#ffb0a8;border:1px solid #8a3a33}
+.badge-draft{background:#4d3a1d;color:#e8c377}
+.badge-arch{background:#2a3140;color:#8d99ad}
 .table-round{position:relative;width:360px;height:360px;margin:6px auto}
 .table-center{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);text-align:center;font-size:12px;color:var(--dim);width:120px}
 .seat{position:absolute;left:50%;top:50%;width:66px;margin-left:-33px;margin-top:-44px;text-align:center;transform:rotate(var(--a)) translate(150px) rotate(calc(-1 * var(--a)))}
@@ -340,7 +362,7 @@ footer{color:var(--dim);font-size:12px;padding:8px 18px 16px}
 </div>
 <main>
   <section class="panel"><h2>출병 중인 성</h2>${posCards}
-    <h2 style="margin-top:14px">관심 성 (안개)</h2>${watchCards}</section>
+    <h2 style="margin-top:14px">관심 성 (안개)</h2>${watchCards}${watchFoot}</section>
   <section class="panel"><h2>책사 원탁</h2>${councilHtml}
     <h2 style="margin-top:14px">병력</h2>${troopsHtml}</section>
   <section class="panel col3"><h2>척후 소식</h2><ul class="scroll-list">${scoutHtml}</ul>
