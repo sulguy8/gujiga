@@ -56,12 +56,23 @@ function draftPlan(inp, opts) {
   const c = config(opts);
   if (c.mode === 'off' || !(c.budget_won > 0)) return { lines: [], draft: null };
   const { signalsOn, price, band } = inp; // band: {low, high} — KODEX 20일선 ±1%
+  // 보유 반영(지령 039 — 군주 상책): 현 보유 코어 성(KODEX)의 투입 원가(heldWon)를 코어 몫으로
+  // 세고, 남은 여력(예산 - 투입)을 계책에 표시한다. 계산만 — 자동 주문 없음(추가 매수는
+  // 출사표 + 군주 '실행'). heldWon 미전달(기존 호출)이면 종전 동작 그대로.
+  const heldWon = typeof inp.heldWon === 'number' && inp.heldWon > 0 ? inp.heldWon : 0;
+  const remainingBudget = Math.max(0, c.budget_won - heldWon);
   const holdShare = c.mode === 'hold' ? 1 : c.mode === 'mix' ? c.mix_ratio / 100 : (signalsOn >= 4 ? 1 : 0);
-  const shareWon = Math.floor(c.budget_won * holdShare);
+  const shareWonFull = Math.floor(c.budget_won * holdShare);
+  const shareWon = Math.max(0, shareWonFull - heldWon); // 보유 몫에서 투입분 차감
   const tranche = Math.floor(shareWon / 2); // 분할 2회
   const lines = [];
+  if (heldWon > 0) {
+    lines.push(`코어 보유 반영: 투입 ${won(heldWon)}원 · 남은 코어 여력 ${won(remainingBudget)}원(예산 ${won(c.budget_won)}원)`);
+  }
   if (shareWon <= 0) {
-    lines.push(`코어 몫: 신호 ${signalsOn}/6 — 현금 대기(진입 몫 0원)`);
+    lines.push(heldWon > 0
+      ? `코어 보유 몫(${won(shareWonFull)}원) 소진 — 추가 진입 대기(신호 ${signalsOn}/6)`
+      : `코어 몫: 신호 ${signalsOn}/6 — 현금 대기(진입 몫 0원)`);
     return { lines, draft: null };
   }
   // 이미 들어간 트랜치 수(core_ledger의 draft/fill 기록 기준 — 멱등은 호출자 몫 아님: 날짜별 1회 생성)

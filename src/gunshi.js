@@ -271,7 +271,10 @@ async function morningCouncil(opts) {
     try {
       const band = state.read('kodex_band', opts);
       const kPrice = opts.providers && opts.providers.quote ? (() => { try { return opts.providers.quote('069500').price; } catch (e) { return null; } })() : null;
-      const plan = corePlan.draftPlan({ signalsOn: onN, price: kPrice, band: band ? { symbol: '069500', low: band.low, high: band.high } : null }, opts);
+      // 보유 반영(지령 039): 현 보유 KODEX(실전 open)의 투입 원가를 코어 몫으로 센다(군주 상책)
+      const heldWon = positions.filter((p) => p.account_type === 'real' && p.symbol === '069500')
+        .reduce((s, p) => s + (typeof p.avg_price === 'number' && typeof p.qty === 'number' ? p.avg_price * p.qty : 0), 0);
+      const plan = corePlan.draftPlan({ signalsOn: onN, price: kPrice, band: band ? { symbol: '069500', low: band.low, high: band.high } : null, heldWon }, opts);
       for (const pl of plan.lines) L.push(pl);
       // 당일 멱등(군사 권고 7): 같은 날 코어 초안이 이미 있으면 중복 기록하지 않는다.
       // 2차 트랜치 자동 생성은 미구현(1차 체결 확인 후 — 다음 지령 명기).
