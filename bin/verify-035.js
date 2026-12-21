@@ -48,15 +48,55 @@ function get(url) {
   const vixPts = vixRes.ok ? vixRes.points : [];
   if (!vixRes.ok) console.log(`[경고] FRED VIX 수집 실패(${vixRes.skipped || vixRes.error}) — 신호 2는 '결측'으로 표시`);
 
-  // 2) SOX(Stooq) — 봇 검증 페이지면 차단 표기
+  // 2) SOX — 1차 Stooq, 차단이면 2차 KIS 해외지수 일봉(지령 038 A — 미검증-실응답 TR 실관찰 겸용)
   let soxBars = [];
+  let soxSrc = 'stooq';
   try {
     const csv = await get('https://stooq.com/q/d/l/?s=%5Esox&i=d');
     soxBars = usm.parseStooqCsv(csv);
-    if (soxBars.length === 0) console.log('[경고] Stooq SOX 응답이 CSV가 아님(봇 검증 차단 추정) — 신호 3은 "차단"으로 표시');
+    if (soxBars.length === 0) console.log('[경고] Stooq SOX 응답이 CSV가 아님(봇 검증 차단 추정) — KIS 해외지수로 재시도');
   } catch (e) {
-    console.log(`[경고] Stooq 접속 실패(${e.message}) — 신호 3은 '차단'으로 표시`);
+    console.log(`[경고] Stooq 접속 실패(${e.message}) — KIS 해외지수로 재시도`);
   }
+  if (soxBars.length === 0) {
+    try {
+      const gate = require('../src/gate');
+      const bars = await gate.query('real', 'overseasIndexDaily', ['SOX', 45], { keysPath: process.env.GUJIGA_KIS_KEYS });
+      if (Array.isArray(bars) && bars.length > 0) {
+        const close = bars[bars.length - 1].close;
+        console.log(`[실관찰] KIS 해외지수 'SOX' 응답 수신 — 최신 ${bars[bars.length - 1].date} 종가 ${close} (행 ${bars.length}개)`);
+        if (close < BASE_LOW * 0.5 || close > BASE_LOW * 2) {
+          console.log(`[경고] 값 체계 불일치(${close} vs 기준 저점 ${BASE_LOW}) — 다른 지수로 판단, 채택 금지(지령 038 A). 신호 3은 '차단' 유지`);
+        } else {
+          soxBars = bars;
+          soxSrc = 'kis_overseas(미검증-실응답 → 이 실행으로 1차 관찰)';
+        }
+      }
+    } catch (e) {
+      console.log(`[경고] KIS 해외지수 조회 실패(${e.message}) — 신호 3은 '차단'으로 표시. TR 미검증(FHKST03030100)이라 id·코드 확인 필요`);
+    }
+  }
+  if (soxBars.length > 0) console.log(`[정보] SOX 출처: ${soxSrc}`);
+
+  // 3) 신호 4 재판정용 수급(지령 038 B2) — KIS 투자자 과거치(기준일 조회, 키 필요).
+  // '전일까지 2거래일 연속 순매수' 산식(당일 미집계 행 제외 — investorKis 수정과 동일).
+  let invRows = [];
+  try {
+    const gate = require('../src/gate');
+    invRows = await gate.query('real', 'investorDailyAt', [TO.replace(/-/g, ''), 40], { keysPath: process.env.GUJIGA_KIS_KEYS });
+  } catch (e) {
+    console.log(`[경고] 투자자 과거치 조회 실패(${e.message}) — 신호 4 재판정 열은 스냅샷 값만`);
+  }
+  const s4At = (d) => {
+    if (!invRows.length) return null;
+    const past = invRows.filter((r) => r.date < d).sort((a, b) => b.date.localeCompare(a.date));
+    if (!past.length) return null;
+    const sign = Math.sign(past[0].foreignNet);
+    if (sign === 0) return false;
+    let n = 0;
+    for (const r of past) { if (Math.sign(r.foreignNet) !== sign) break; n++; }
+    return sign * n >= 2;
+  };
 
   const lastBefore = (pts, d) => { let v = null; for (const p of pts) { if (p.date < d) v = p; else break; } return v; };
   const dates = fs.readdirSync(ASIDE).filter((f) => /^\d{4}-\d{2}-\d{2}\.json$/.test(f))
@@ -65,9 +105,10 @@ function get(url) {
   const L = [];
   L.push(`# 지령 035 F — 신호등 재판정 대조 (${FROM}~${TO}, 생성 ${new Date().toISOString().slice(0, 10)})`);
   L.push('');
-  L.push('| 날짜 | 신호2 재판정(VIX) | Aside 2 | 신호3 재판정(SOX) | Aside 3 | 신호4(스냅샷) | Aside 4 | 신호6(스냅샷) | Aside 6 | 비고 |');
-  L.push('|---|---|---|---|---|---|---|---|---|---|');
+  L.push('| 날짜 | 신호2 재판정(VIX) | Aside 2 | 신호3 재판정(SOX) | Aside 3 | 신호4 재판정(수급) | 신호4(스냅샷) | Aside 4 | 신호6(스냅샷) | Aside 6 | 비고 |');
+  L.push('|---|---|---|---|---|---|---|---|---|---|---|');
   let m2 = 0, m3 = 0, m4 = 0, m6 = 0, n2 = 0, n3 = 0, n4 = 0, n6 = 0;
+  let m4r = 0, n4r = 0; // 신호 4 '재판정'(수정 산식 — 당일 제외) 일치율
   for (const d of dates) {
     const aside = JSON.parse(fs.readFileSync(path.join(ASIDE, `${d}.json`), 'utf8'));
     const aOn = new Set(Array.isArray(aside.signals_on) ? aside.signals_on : []);
@@ -95,12 +136,16 @@ function get(url) {
     };
     const c2 = cmp(s2, 2); if (c2) { n2++; if (c2 === 'O') m2++; }
     const c3 = cmp(s3, 3); if (c3) { n3++; if (c3 === 'O') m3++; }
+    // 신호 6(지령 038 B1): 스냅샷 입력이 결측이었던 날은 '꺼짐'이 아니라 '결측'으로 표기 —
+    // 판정 로직 불일치가 아니라 그 날 아침 수집 단절(12/8·10·11 전 소스 결측)이었음을 구분.
+    const s6missing = snap && (snap.kospi_close == null || snap.kospi_ma20 == null);
     const g4 = gSig(4); const c4 = g4 == null ? '' : (g4 === aOn.has(4) ? 'O' : 'X'); if (c4) { n4++; if (c4 === 'O') m4++; }
-    const g6 = gSig(6); const c6 = g6 == null ? '' : (g6 === aOn.has(6) ? 'O' : 'X'); if (c6) { n6++; if (c6 === 'O') m6++; }
-    L.push(`| ${d} | ${fmt(s2)}${v ? `(${v.value})` : ''} ${c2} | ${aOn.has(2) ? '켜짐' : '꺼짐'} | ${fmt(s3)} ${c3} | ${aOn.has(3) ? '켜짐' : '꺼짐'} | ${fmt(g4)} ${c4} | ${aOn.has(4) ? '켜짐' : '꺼짐'} | ${fmt(g6)} ${c6} | ${aOn.has(6) ? '켜짐' : '꺼짐'} | 신호1 Aside ${aOn.has(1) ? '켜짐' : '꺼짐'}(LLM 과거 재판정 불가)·신호5 ${aOn.has(5) ? '켜짐' : '꺼짐'}(12월 초 이벤트 파일 미등록) |`);
+    const r4 = s4At(d); const c4r = r4 == null ? '' : (r4 === aOn.has(4) ? 'O' : 'X'); if (c4r) { n4r++; if (c4r === 'O') m4r++; }
+    const g6 = s6missing ? null : gSig(6); const c6 = g6 == null ? '' : (g6 === aOn.has(6) ? 'O' : 'X'); if (c6) { n6++; if (c6 === 'O') m6++; }
+    L.push(`| ${d} | ${fmt(s2)}${v ? `(${v.value})` : ''} ${c2} | ${aOn.has(2) ? '켜짐' : '꺼짐'} | ${fmt(s3)} ${c3} | ${aOn.has(3) ? '켜짐' : '꺼짐'} | ${fmt(r4)} ${c4r} | ${fmt(g4)} ${c4} | ${aOn.has(4) ? '켜짐' : '꺼짐'} | ${s6missing ? '결측(수집 단절)' : fmt(g6)} ${c6} | ${aOn.has(6) ? '켜짐' : '꺼짐'} | 신호1 Aside ${aOn.has(1) ? '켜짐' : '꺼짐'}(LLM 과거 재판정 불가)·신호5 ${aOn.has(5) ? '켜짐' : '꺼짐'}(12월 초 이벤트 파일 미등록) |`);
   }
   L.push('');
-  L.push(`일치율: 신호2 ${m2}/${n2} · 신호3 ${m3}/${n3} · 신호4 ${m4}/${n4} · 신호6 ${m6}/${n6}`);
+  L.push(`일치율: 신호2 ${m2}/${n2} · 신호3 ${m3}/${n3} · 신호4 재판정 ${m4r}/${n4r}(스냅샷 ${m4}/${n4}) · 신호6 ${m6}/${n6}(결측일 제외)`);
   L.push('신호 1: LLM 자체 판정은 과거 백필 불가(AI 호출 0 원칙) — 12/22부터 운영 대조. 신호 5: config/events.json에 12월 초 이벤트가 없어 과거 재판정 생략(불일치 사유: 파일 초기값이 12/18부터).');
 
   const out = L.join('\n');

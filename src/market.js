@@ -114,14 +114,20 @@ async function overnightWeb(date, opts) {
 // 날짜 파라미터(기준일=오늘): 2026-11-25 재실관찰에서 최신 행 2026-11-25·값 -1,890,258 확인
 // (지령 008 — '(미검증-날짜)' 해제, 신호 4번 정상 판정 복귀). 변경은 지령으로만.
 const FOREIGN_DATE_VERIFIED = true;
-// 연속 일수: 최신일의 순매수 부호가 이어지는 일수(순매도면 음수).
+// 연속 일수: '전일까지'의 순매수 부호 연속(순매도면 음수).
+// 당일 행 제외(지령 038 B2 — 버그 수정): 아침 조회는 맨 앞에 당일 미집계(0) 행이 내려와
+// 연속 계산이 0에서 끊겼다(12/1~12/4 실사례: 공식 수급은 11/27·11/30 연속 순매수인데 0 기록).
+// 아침 판정의 기준은 Aside와 같게 '전일까지'다 — 장중 조회여도 당일 행은 쓰지 않는다.
 async function investorKis(opts) {
-  const rows = await gate.query('real', 'investorDaily', [10], opts); // 최신 먼저
+  const rows = await gate.query('real', 'investorDaily', [11], opts); // 최신 먼저
   if (!rows || rows.length === 0) throw new Error('투자자 동향 0건');
-  const sign = Math.sign(rows[0].foreignNet);
+  const today = kstParts(opts.now || new Date()).date;
+  const past = rows.filter((r) => r.date < today);
+  if (past.length === 0) throw new Error('전일 이전 수급 행 없음');
+  const sign = Math.sign(past[0].foreignNet);
   if (sign === 0) return { net_days: 0 };
   let n = 0;
-  for (const r of rows) {
+  for (const r of past) {
     if (Math.sign(r.foreignNet) !== sign) break;
     n++;
   }
@@ -138,6 +144,8 @@ async function collect(opts) {
     foreign_net_days: null, us_summary: null,
     sox_base_low: null, sox_base_low_date: null, event_calendar: null,
   };
+
+  const unverified = []; // 미검증 표식(실관찰 확인 전 TR 등 — 스냅샷에 기록)
 
   // ① KIS 지수 일봉 — 실패해도 선진행(군의 비블로킹, 결측 보수 판정)
   let kospiBars = null; // 신호 5 통과 판정·신호 1 입력(전일 등락)용 — [{date, close}]
@@ -203,6 +211,34 @@ async function collect(opts) {
         }
       }
     } catch (e) { /* 수집 실패 — 결측 유지(보수) */ }
+
+    // SOX 2차 폴백(지령 038 A): Stooq 차단(군주 PC 실관찰 12/21) 대응 — KIS 해외지수 일봉.
+    // (미검증-실응답) TR이라 값 체계 가드를 건다: 같은 필라델피아 반도체지수라면 기준 저점
+    // 8,408.59와 같은 자릿수여야 한다 — 기준 저점의 0.5~2배 밖이면 '다른 지수'로 보고
+    // 채택하지 않는다(지령 038 A — 다른 지수면 기준 저점이 무의미하므로 채택 금지, 기록만).
+    if (!judgeInputs.us_summary || judgeInputs.us_summary.sox == null) {
+      try {
+        const bars = await gate.query('real', 'overseasIndexDaily', ['SOX', 30], opts);
+        if (Array.isArray(bars) && bars.length >= 4) {
+          const base = (state.read('reentry_record', opts) || {}).sox_base_low;
+          const close = bars[bars.length - 1].close;
+          if (base == null) {
+            // 가드의 전제(기준 저점)가 없으면 채택하지 않는다(군사 권고 038 경미 3) —
+            // 신호 3은 어차피 base 결측으로 꺼지지만, 오값이 화면·신호 1 입력에 흐르는 것 방지.
+            unverified.push(`kis_overseas_sox(기준 저점 없음 — 값 체계 확인 불가, 채택 보류)`);
+          } else if (close < base * 0.5 || close > base * 2) {
+            unverified.push(`kis_overseas_sox(값 체계 불일치 — ${close} vs 기준 저점 ${base}, 채택 금지)`);
+          } else {
+            judgeInputs.us_summary = Object.assign({}, judgeInputs.us_summary || {}, { sox: close });
+            judgeInputs.sox_recent3_low = Math.min(...bars.slice(-4, -1).map((b) => b.close));
+            sources.sox = `kis_overseas(미검증-실응답, ${bars[bars.length - 1].date})`;
+            sources.sox_recent3_low = 'kis_overseas';
+            const i = missing.indexOf('us_summary');
+            if (i >= 0) missing.splice(i, 1);
+          }
+        }
+      } catch (e) { /* KIS 폴백 실패 — 결측 유지(보수) */ }
+    }
   }
 
   // VIX 휴장 유지(군주 상책 2026-11-27): 수집은 됐는데(us_summary 존재) VIX만 비면
@@ -219,7 +255,6 @@ async function collect(opts) {
   }
 
   // ④ 외국인 — 필드명·날짜 모두 실관찰 확인(2026-11-25) → 정상 판정. 실패 시 결측(대체 금지).
-  const unverified = [];
   try {
     const inv = await investorKis(opts);
     if (FOREIGN_DATE_VERIFIED) {

@@ -171,7 +171,7 @@ function renderGame(opts, query) {
   // --- 출병 중인 성 ---
   const posCards = (g.positions || []).map((p) => {
     const price = quotes[p.symbol] != null ? quotes[p.symbol] : null;
-    const name = symbols.nameOf(p.symbol, opts) || p.symbol;
+    const name = symbols.nameOf(p.symbol, opts) || p.name || p.symbol;
     const pnlPct = price != null && p.avg_price ? ((price / p.avg_price) - 1) * 100 : null;
     const wallPct = price != null && p.stop_price ? ((price / p.stop_price) - 1) * 100 : null;
     let prog = null;
@@ -198,12 +198,14 @@ function renderGame(opts, query) {
   // 접기(지령 037 B3): 청산·탈락 성(status 'archived')은 기본 숨김 — '전체 보기'(?all=1)로 펼침.
   // 장부 삭제 아님(표시만). 미승인 후보(draft)는 '초안' 배지로 구분.
   const showAll = !!(query && query.all === '1');
-  const wlAll = (g.watchlist || []).filter((w) => w.symbol);
+  // 보유 중(출병) 성은 관심 성 목록에서 제외(지령 038 C2 — 중복 표시 혼동 방지)
+  const openSyms = new Set((g.positions || []).map((p) => p.symbol));
+  const wlAll = (g.watchlist || []).filter((w) => w.symbol && !openSyms.has(w.symbol));
   const wlVisible = showAll ? wlAll : wlAll.filter((w) => w.status !== 'archived');
   const archivedN = wlAll.length - wlAll.filter((w) => w.status !== 'archived').length;
   const watchCards = (showAll ? wlVisible : wlVisible.slice(0, 8)).map((w) => {
     const price = quotes[w.symbol] != null ? quotes[w.symbol] : null;
-    const name = symbols.nameOf(w.symbol, opts) || w.symbol;
+    const name = symbols.nameOf(w.symbol, opts) || w.name || w.symbol; // 코드만 나오던 문제(지령 038 C1): 사전 → 장부 name → 코드
     let low = w.entry_low; let high = w.entry_high;
     if (low == null && high == null && w.symbol === '069500' && g.band && g.band.low != null) {
       low = g.band.low; high = g.band.high; // KODEX 가격대는 kodex_band(기존 출처)
@@ -228,25 +230,32 @@ function renderGame(opts, query) {
       : `<div class="row dim">접힌 성 ${archivedN}개(청산·탈락) · <a href="/game?all=1">전체 보기</a></div>`)
     : '';
 
-  // --- 병력 막대(1만원 = 병사 1명, 실전 계좌) ---
+  // --- 병력 막대(1만원 = 병사 1명 버림, 실전 계좌) ---
+  // 출병은 '현재 open 포지션(투입 원가)' 기준(지령 038 C4): 아침 스냅샷의 현금만 쓰면
+  // 장중 매수 뒤에도 출병 0명으로 보였다. 총병력은 아침 총평가(기준), 본진 = 총병력 - 출병.
   let troopsHtml = '<div class="empty">잔고 스냅샷 없음(정보 없음)</div>';
   if (g.account && typeof g.account.start_total_eval === 'number') {
     const total = g.account.start_total_eval;
-    const cash = typeof g.account.start_cash === 'number' ? g.account.start_cash : total;
-    const out = Math.max(0, total - cash);
+    const out = (g.positions || []).filter((p) => p.account_type === 'real')
+      .reduce((s, p) => s + (typeof p.avg_price === 'number' && typeof p.qty === 'number' ? p.avg_price * p.qty : 0), 0);
+    const home = Math.max(0, total - out);
     const men = (v) => Math.floor(v / 10000); // 병법서 규칙: 1만원당 1명 '버림'(전 모듈 floor 통일 — 군사 지적 036)
     const pctOut = total > 0 ? Math.min(100, (out / total) * 100) : 0;
     troopsHtml = `
-      <div class="row">총병력 ${men(total)}명 (${won(total)}원, ${esc(g.account.snapshot_date || '')} 아침 기준)</div>
+      <div class="row">총병력 ${men(total)}명 (${won(total)}원 — ${esc(g.account.snapshot_date || '')} 아침 총평가 기준)</div>
       <div class="troopbar"><i class="out" style="width:${pctOut.toFixed(1)}%"></i></div>
-      <div class="row"><span class="chip chip-out"></span>출병 ${men(out)}명 · <span class="chip chip-home"></span>본진 ${men(cash)}명</div>`;
+      <div class="row"><span class="chip chip-out"></span>출병 ${men(out)}명(현 보유 투입 원가) · <span class="chip chip-home"></span>본진 ${men(home)}명</div>`;
   }
 
   // --- 책사 원탁 ---
+  // 정식 13인 전원 표시(지령 038 C3): 표결·채점이 아직 없는 책사(허유·여몽 등)도 자리는 보인다.
+  // 명부는 표시용 상수 — 판단 모듈(council.js) require 금지(동결 조건) 때문에 복사해 둔다.
+  // council.js 명부가 바뀌면 여기도 맞출 것(승격·강등은 분기 회의 결정이라 잦지 않음).
+  const FULL_13 = ['곽가', '노숙', '순욱', '법정', '육손', '장송', '가후', '사마의', '서서', '장료', '허유', '주유', '여몽'];
   const ranks = g.ranks || {};
   const verdicts = g.verdicts || [];
   const vDate = verdicts.length ? verdicts[0].date : null;
-  const advisorsAll = [...new Set([...Object.keys(ranks), ...verdicts.map((v) => v.advisor)])]
+  const advisorsAll = [...new Set([...FULL_13, ...Object.keys(ranks), ...verdicts.map((v) => v.advisor)])]
     .filter((a) => a !== '제갈량');
   const synth = verdicts.find((v) => v.advisor === '제갈량');
   const seats = advisorsAll.map((a, i) => {
@@ -262,8 +271,8 @@ function renderGame(opts, query) {
       ${st ? `<div class="bubble ${cls}">${esc(st)}</div>` : '<div class="bubble st-none">-</div>'}
     </div>`;
   }).join('');
-  const councilHtml = advisorsAll.length
-    ? `<div class="table-round">${seats}<div class="table-center">${vDate ? esc(vDate) + ' 표결' : '표결 없음'}${synth ? `<br><b>종합: ${esc(synth.stance)}</b>` : ''}</div></div>`
+  const councilHtml = (verdicts.length || Object.keys(ranks).length)
+    ? `<div class="table-round">${seats}<div class="table-center">${assetOrSvg('advisor_제갈량.png', SVG.advisor, 'adv-img', '제갈량')}<div class="adv-name">제갈량</div>${vDate ? esc(vDate) + ' 표결' : '표결 없음'}${synth ? `<br><b>종합: ${esc(synth.stance)}</b>` : ''}</div></div>`
     : '<div class="empty">책사단 기록 없음</div>';
 
   // --- 척후 두루마리 ---
@@ -355,7 +364,7 @@ footer{color:var(--dim);font-size:12px;padding:8px 18px 16px}
 </style></head><body>
 <div class="sky ${skyClass}"><canvas id="fx"></canvas>
   <div class="sky-inner">
-    <div><h1>적벽 군영</h1><div class="sub-h">${esc(date)} · 천시 ${esc(weatherLabel)} · 재진입 ${snap ? `${onN}/6(${esc(STAGE_KO[snap.stage] || snap.stage || '')})` : '정보 없음'} · 보기 전용(주문 없음)</div>
+    <div><h1>적벽 군영</h1><div class="sub-h">${esc(date)} · 천시 ${esc(weatherLabel)} · 재진입 ${snap ? `${onN}/6(${esc(STAGE_KO[snap.stage] || snap.stage || '')})` : '정보 없음'} · gujiga 판정 · 보기 전용(주문 없음)</div>
     ${windy ? '<div class="wind-note">동남풍이 분다 - 등불 4개 이상</div>' : ''}</div>
     <div><div class="lanterns">${lanterns}</div></div>
   </div>

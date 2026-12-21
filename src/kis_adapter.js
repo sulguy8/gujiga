@@ -342,6 +342,28 @@ async function make(env, opts) {
       return rows.slice(0, days || 300);
     },
 
+    // 해외지수 일봉(지령 038 A — 신호 3 SOX 대체 소스 후보. Stooq 봇 차단 대응).
+    // TR FHKST03030100('해외주식 종목/지수/환율기간별시세') · FID_COND_MRKT_DIV_CODE 'N'(지수)
+    // — **(미검증-실응답)**: TR id·필드명·지수 코드('SOX')가 실응답으로 확인되지 않았다.
+    // 실관찰은 군주 PC(키 필요, verify-035 실행이 겸한다). 실패·형식 불일치는 호출자가 결측 처리.
+    async overseasIndexDaily(indexCode, days) {
+      const ymd = (d) => d.getFullYear() + String(d.getMonth() + 1).padStart(2, '0') + String(d.getDate()).padStart(2, '0');
+      const end = new Date();
+      const start = new Date(Date.now() - (days || 30) * 864e5);
+      const j = await call('GET', '/uapi/overseas-price/v1/quotations/inquire-daily-chartprice', 'FHKST03030100', {
+        FID_COND_MRKT_DIV_CODE: 'N', FID_INPUT_ISCD: indexCode,
+        FID_INPUT_DATE_1: ymd(start), FID_INPUT_DATE_2: ymd(end), FID_PERIOD_DIV_CODE: 'D',
+      });
+      if (j.rt_cd !== '0') throw new Error('해외지수 일봉 조회 실패 ' + (j.msg1 || '').trim());
+      const rows = (j.output2 || []).filter((x) => x.stck_bsop_date).map((x) => ({
+        date: `${x.stck_bsop_date.slice(0, 4)}-${x.stck_bsop_date.slice(4, 6)}-${x.stck_bsop_date.slice(6, 8)}`,
+        close: +(x.ovrs_nmix_prpr != null ? x.ovrs_nmix_prpr : x.stck_clpr),
+        source: 'kis_overseas(미검증-실응답)',
+      })).filter((x) => Number.isFinite(x.close));
+      rows.sort((a, b) => a.date.localeCompare(b.date)); // 과거→최신
+      return rows;
+    },
+
     // 종목별 투자자 매매동향(일별) — 법정 종목 수급(지령 017 단계 2).
     // TR FHKST01010900('주식현재가 투자자') — **실관찰 확인됨**(2026-12-01 실응답: rt_cd 0,
     // frgn_ntby_qty·orgn_ntby_qty 수신 — 지령 021 A3, 태그 해제. field 표식은 관찰 기록용 유지).

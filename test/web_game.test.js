@@ -94,9 +94,10 @@ test('지령 036: GET /game 200 — 하늘·등불·성·원탁·병력·척후�
     assert.match(h, /87,000/, '깃발 숫자');
     assert.match(h, /깃발까지 43%/, '진행 막대 (81605-77500)/(87000-77500)=43%');
     assert.ok(!h.includes('458870</span>') || !/458870.*출병/.test(h), 'closed 포지션은 출병 성에 없음');
-    // 관심 성(안개)·길목
+    // 관심 성(안개)·길목 — 보유 중(069500)은 관심 성에서 제외(지령 038 C2)
     assert.match(h, /13,500~14,300/, '관심 성 가격대');
-    assert.match(h, /79,160~80,755/, 'KODEX 길목은 kodex_band');
+    const watchSection = h.split('관심 성')[1] || '';
+    assert.ok(!watchSection.includes('79,160~80,755'), '보유 성은 관심 성 목록에 없음');
     // 병력(1만원당 1명 '버림' — 병법서 규칙): 310,524 → 31명, 출병 80,755 → 8명, 본진 229,769 → 22명
     assert.match(h, /총병력 31명/);
     assert.match(h, /출병 8명/);
