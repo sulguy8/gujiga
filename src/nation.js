@@ -32,15 +32,19 @@ function allocations(opts) {
 
 // --- 주문 원장 읽기용 중복 제거(지령 035 E — 읽을 때만, 원장 파일은 그대로) ---
 // order_log는 설계상 한 주문이 여러 행이 된다(submitted → filled 2행 패턴, 차단 재시도 등)
-// — 이는 중복이 아니다. 여기서 거르는 것은 '완전히 같은 사건'이 두 번 찍힌 행뿐:
-// 같은 (계좌·주문번호·방향·상태·종목·수량·가격)의 둘째 이후 행. 주문번호 없는 행(차단 등)은 보존.
+// — 이는 중복이 아니다. 여기서 거르는 것은 '같은 사건'이 두 번 찍힌 행뿐:
+// 같은 (계좌·일자·주문번호·방향·상태·종목·수량)의 둘째 이후 행. 주문번호 없는 행(차단 등)은 보존.
+// 키 설계(군사 지적 035 중간 6): ① 일자 포함 — KIS 주문번호는 일 단위 채번이라 다른 날
+// 같은 번호가 가능 ② 가격 제외 — 같은 체결을 gate(주문가)와 sortie_watch(체결가)가 다른
+// 가격으로 적을 수 있어, 가격을 키에 넣으면 그 이중 기록을 못 거른다.
 // ledger.js에 두지 않는 이유: 원장 모듈은 'append만 노출' 불변식(TST-001)을 지킨다.
 function dedupeOrders(rows) {
   const seen = new Set();
   const out = [];
   for (const r of rows || []) {
     if (!r || !r.broker_order_no) { out.push(r); continue; }
-    const key = `${r.account_type}|${r.broker_order_no}|${r.side}|${r.status}|${r.symbol}|${r.qty}|${r.price}`;
+    const day = String(r.created_at || '').slice(0, 10);
+    const key = `${r.account_type}|${day}|${r.broker_order_no}|${r.side}|${r.status}|${r.symbol}|${r.qty}`;
     if (seen.has(key)) continue;
     seen.add(key);
     out.push(r);

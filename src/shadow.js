@@ -901,9 +901,10 @@ async function runOnce(opts) {
   // 책사단(지령 013): 안건이 있으면 군의 counsel 호출 '한 번'에 4목소리 편승(별도 회차 0)
   if (minutes >= toMin('08:31') && !hasRec(log, 'council_0831', date)) {
     // 레이스 방지(군사 지적 2026-11-27): Aside 군의도 08:31에 보고를 쓰므로, 당일 Aside report가
-    // 아직 없으면 08:36까지 군의를 다음 틱으로 미룬다(신호1을 전일 값으로 판정하는 것 방지).
-    // 08:36을 넘기면 그대로 진행(전일 값 유지 — 보수), asideRoot 미설정 환경은 대기 없음.
-    const sync = syncSignal1FromAside(date, opts); // 신호1 Aside 연동(군주 상책 — 군의 판정 직전 갱신)
+    // 아직 없으면 08:36까지 군의를 다음 틱으로 미룬다. 지령 035 뒤 신호 1 판정은 LLM 자체
+    // 판정으로 바뀌어, 이 동기화는 '비교용 정답지'(스냅샷 signal1_aside)를 당일 값으로
+    // 맞추기 위한 것이다. 08:36을 넘기면 그대로 진행(전일 값 비교 — 허용), asideRoot 미설정 환경은 대기 없음.
+    const sync = syncSignal1FromAside(date, opts); // Aside 값 동기화(판정 입력 아님 — 대조용)
     if (!sync.applied && sync.reason === 'no_file' && minutes < toMin('08:36')) {
       return { trading: true, date, ran, missed }; // 다음 틱 재시도(이미 수집한 missed 재사용)
     }

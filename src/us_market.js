@@ -61,28 +61,32 @@ function parseStooqCsv(text) {
 }
 
 // SOX 일봉(Stooq ^sox) → { close, recent3_low, asof }.
-// recent3_low = 최근 3개 '종가'의 최솟값 — 기존 sox_window(그림자가 유지하던 3일 종가 창)와
-// 같은 정의다(저가 아님 — 정의 변경 금지, 지령 035 "기존 신호의 정의는 그대로").
+// recent3_low = '당일(최신) 종가를 제외한' 직전 3개 종가의 최솟값 — 기존 창과 동일 정의
+// (reentry_record.sox_recent3_low는 어제 아침까지의 3일 종가 창: 판정 시점의 당일 값은
+// 창에 없고, judge가 종가 > 창 최저로 '반등'을 본다. 군사 지적 035 심각 3 — 당일 포함으로
+// 섞으면 웹이 주는 날과 Stooq가 주는 날의 신호 3 정의가 달라진다). 저가 아님(종가 창).
 async function fetchSox(opts) {
   const base = (opts && opts.stooqBase) || 'https://stooq.com';
   const text = await getText(`${base}/q/d/l/?s=%5Esox&i=d`, opts && opts.usTimeoutMs);
   const bars = parseStooqCsv(text);
-  if (bars.length === 0) throw new Error('SOX CSV 0건');
-  const last3 = bars.slice(-3);
+  if (bars.length < 4) throw new Error(`SOX CSV ${bars.length}건(4건 미만)`);
+  const last = bars[bars.length - 1];
+  const prev3 = bars.slice(-4, -1);
   return {
-    close: last3[last3.length - 1].close,
-    recent3_low: Math.min(...last3.map((b) => b.close)),
-    asof: last3[last3.length - 1].date,
+    close: last.close,
+    recent3_low: Math.min(...prev3.map((b) => b.close)),
+    asof: last.date,
   };
 }
 
-// VIX 최신 종가 — FRED VIXCLS(키 없으면 null). fred.collectSeries가 history/VIX.json도
-// 갱신하므로 백테스트 캐시와 한 몸이다. 최근 3주 구간만 요청(한도 아낌).
+// VIX 최신 종가 — FRED VIXCLS(키 없으면 null). 최근 3주 구간만 요청(한도 아낌).
+// saveAs는 반드시 'VIX_RECENT' — 백테스트 캐시(history/VIX.json, 2021~)는 collectSeries가
+// '통째 덮어쓰기'라 같은 파일명을 쓰면 3주 구간으로 축소 파괴된다(군사 지적 035 심각 1).
 async function fetchVix(date, opts) {
   const from = new Date(`${date}T00:00:00`);
   from.setDate(from.getDate() - 21);
   const fromStr = `${from.getFullYear()}-${String(from.getMonth() + 1).padStart(2, '0')}-${String(from.getDate()).padStart(2, '0')}`;
-  const r = await fred.collectSeries(Object.assign({}, opts, { series: 'VIXCLS', saveAs: 'VIX', from: fromStr, to: date }));
+  const r = await fred.collectSeries(Object.assign({}, opts, { series: 'VIXCLS', saveAs: 'VIX_RECENT', from: fromStr, to: date }));
   if (!r.ok || r.points.length === 0) return null; // 키 없음·실패 — 결측 유지
   const last = r.points[r.points.length - 1];
   return { value: last.value, asof: last.date };

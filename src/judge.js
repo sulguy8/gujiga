@@ -70,7 +70,9 @@ function judgeSignals(inp) {
   if (vix == null) signals.push({ no: 2, on: false, basis: 'VIX 결측(보수 꺼짐)', missing: true });
   else {
     const carry = inp.vix_carried_from ? ` (미 휴장 — ${inp.vix_carried_from} 값 유지)` : '';
-    signals.push({ no: 2, on: vix < VIX_MAX, basis: `VIX ${vix} ${vix < VIX_MAX ? '<' : '≥'} ${VIX_MAX}${carry}` });
+    // FRED 보충분은 게시 지연으로 전일이 아닐 수 있어 기준일을 근거에 명시(지령 035 군사 권고 5)
+    const asof = !carry && inp.vix_asof ? ` (FRED ${inp.vix_asof} 종가)` : '';
+    signals.push({ no: 2, on: vix < VIX_MAX, basis: `VIX ${vix} ${vix < VIX_MAX ? '<' : '≥'} ${VIX_MAX}${carry}${asof}` });
   }
 
   // 3. SOX가 장부 기준 저점을 최근 3거래일 안 깨고 반등

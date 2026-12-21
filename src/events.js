@@ -28,7 +28,7 @@ function loadEvents(opts) {
   }
 }
 
-// 오늘부터 2'거래일' 안(오늘 포함)의 마지막 달력일 — 이벤트 잔존 창의 끝.
+// 이벤트 잔존 창의 끝: 오늘과 '다음 2거래일'까지 포함(보수적으로 넓게 — 최대 달력 3일+연휴).
 // 거래일을 달력일 +1씩 전진하며 찾는다(연휴 대비 최대 10일 탐색).
 function windowEnd(date, opts) {
   let d = date;
@@ -62,8 +62,9 @@ function judgeEventInputs(date, events, kospiBars, opts) {
   // 통과 판정: 마지막 과거 이벤트의 '다음 거래일' 코스피 등락(%)
   const past = events.filter((e) => e.date < date).sort((a, b) => a.date.localeCompare(b.date));
   if (past.length === 0) {
-    // 과거 이벤트 없음 = 통과 후 오래됨 — 하락 없음(0%)으로 간주(파일 기준 '2거래일 안 이벤트 없음')
-    return { event_within_2d: false, post_event_drop_pct: 0, upcoming };
+    // 과거 이벤트 없음 → 결측(보수 꺼짐). 0(켜짐 허용)으로 두면 갱신 때 과거 행을 지우는
+    // 실수만으로 신호 5가 사람 입력 없이 자동 켜진다(군사 권고 035 중간 7 — 결측=꺼짐 원칙 유지).
+    return { event_within_2d: false, post_event_drop_pct: null, upcoming, no_past_event: true };
   }
   const lastEvent = past[past.length - 1].date;
   const bars = Array.isArray(kospiBars) ? kospiBars : [];

@@ -43,7 +43,8 @@ function get(url) {
   // 1) VIX(FRED) — 키 없으면 결측 표기
   const fromPad = new Date(`${FROM}T00:00:00`); fromPad.setDate(fromPad.getDate() - 14);
   const fromStr = fromPad.toISOString().slice(0, 10);
-  const vixRes = await fred.collectSeries({ from: fromStr, to: TO });
+  // saveAs 'VIX_RECENT': 백테스트 캐시(history/VIX.json) 덮어쓰기 금지(군사 지적 035 심각 1)
+  const vixRes = await fred.collectSeries({ from: fromStr, to: TO, saveAs: 'VIX_RECENT' });
   const vixPts = vixRes.ok ? vixRes.points : [];
   if (!vixRes.ok) console.log(`[경고] FRED VIX 수집 실패(${vixRes.skipped || vixRes.error}) — 신호 2는 '결측'으로 표시`);
 
@@ -76,14 +77,14 @@ function get(url) {
     // 신호 2: 전일(미국) VIX 종가 < 30
     const v = lastBefore(vixPts, d);
     const s2 = v ? v.value < 30 : null;
-    // 신호 3: 전일 기준 3일 종가 최저 > 기준 저점, 종가 반등
+    // 신호 3: 당일(아침 기준 최신=전일 미국 종가)을 제외한 직전 3 종가 창 — us_market과 동일 정의
     let s3 = null;
     if (soxBars.length > 0) {
       const past = soxBars.filter((b) => b.date < d);
-      if (past.length >= 3) {
-        const last3 = past.slice(-3);
-        const low3 = Math.min(...last3.map((b) => b.close));
-        s3 = low3 > BASE_LOW && last3[last3.length - 1].close > low3;
+      if (past.length >= 4) {
+        const cur = past[past.length - 1].close;
+        const low3 = Math.min(...past.slice(-4, -1).map((b) => b.close));
+        s3 = low3 > BASE_LOW && cur > low3;
       }
     }
     const fmt = (x) => (x == null ? '결측/차단' : x ? '켜짐' : '꺼짐');

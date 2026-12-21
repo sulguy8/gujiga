@@ -67,6 +67,7 @@ function fakeStooq(csv, statusCode) {
 
 const SOX_CSV = [
   'Date,Open,High,Low,Close,Volume',
+  '2026-12-15,8550,8650,8450,8600.00,100',
   '2026-12-16,8500,8600,8400,8550.25,100',
   '2026-12-17,8550,8700,8500,8657.78,100',
   '2026-12-18,8650,8800,8600,8774.86,100',
@@ -87,7 +88,7 @@ test('A: VIX(FRED)·SOX(Stooq) 수집 — 최신값·3일 종가 최저, 날짜 
     assert.equal(r.vix.value, 23.55, 'VIX 최신 종가');
     assert.equal(r.vix.asof, '2026-12-18');
     assert.equal(r.sox.close, 8774.86, 'SOX 최신 종가');
-    assert.equal(r.sox.recent3_low, 8550.25, '최근 3일 종가 최저(기존 sox_window 정의)');
+    assert.equal(r.sox.recent3_low, 8550.25, '당일 제외 직전 3 종가 최저(기존 창과 동일 정의 — 군사 심각 3)');
     const again = await usMarket.collectUs('2026-12-21', opts);
     assert.equal(again.cached, true, '같은 날짜 재호출은 캐시');
     assert.equal(fred.hits.length, 1, 'FRED 1회만');
@@ -156,10 +157,28 @@ test('D: 2거래일 안 이벤트 잔존이면 꺼짐 입력, 통과 뒤엔 다�
   const c = events.judgeEventInputs('2026-12-21', [ev[0]], bars, {});
   assert.equal(c.event_within_2d, false);
   assert.ok(Math.abs(c.post_event_drop_pct - (-1.9)) < 0.11, `통과 다음 거래일 등락 ${c.post_event_drop_pct}`);
-  // 과거 이벤트 자체가 없으면 0(하락 없음 취급 — 켜짐 허용)
-  const d = events.judgeEventInputs('2026-12-21', [ev[1]].filter((e) => false).concat([{ date: '2027-02-01', name: '먼 이벤트' }]), bars, {});
+  // 과거 이벤트 자체가 없으면 결측(보수 꺼짐) — 갱신 실수로 자동 켜짐 방지(군사 권고 7)
+  const d = events.judgeEventInputs('2026-12-21', [{ date: '2027-02-01', name: '먼 이벤트' }], bars, {});
   assert.equal(d.event_within_2d, false);
-  assert.equal(d.post_event_drop_pct, 0);
+  assert.equal(d.post_event_drop_pct, null);
+  assert.equal(d.no_past_event, true);
+});
+
+// 군사 심각 2 회귀: counsel 힌트에 signal1을 넣어도 책사단 편승(끝 '}' 벗기고 잇기)이 깨지지 않는다
+test('B: counsel 힌트 — signal1 포함 + 책사단 편승 공존(형식 파손 없음)', () => {
+  const strategist = require('../src/strategist');
+  const plain = strategist.buildInput('counsel', { data: {} });
+  assert.match(plain, /"signal1"/, 'signal1 요구 포함');
+  assert.match(plain.trim(), /\}\s*$/, '힌트가 }로 끝남');
+  const withCouncil = strategist.buildInput('counsel', { data: {}, councilRequested: true });
+  assert.match(withCouncil, /"signal1"/, '편승 후에도 signal1 유지');
+  assert.match(withCouncil, /council_voices/, '책사단 요구 포함');
+  assert.ok(!/\(보수\)\.\s*,/.test(withCouncil), '프로즈 뒤 쉼표 파손 없음');
+  // 힌트 줄의 중괄호 짝 확인(출력 형식 섹션만)
+  const hintPart = withCouncil.split('[출력 형식]')[1];
+  const open = (hintPart.match(/\{/g) || []).length;
+  const close = (hintPart.match(/\}/g) || []).length;
+  assert.equal(open, close, `중괄호 짝 ${open}/${close}`);
 });
 
 test('D: 파일 로드 — 없으면 null(수동 폴백 신호), 형식 불량 행은 거른다', () => {

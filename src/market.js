@@ -187,6 +187,7 @@ async function collect(opts) {
       if (us) {
         if (vixMissing && us.vix && us.vix.value != null) {
           judgeInputs.us_summary = Object.assign({}, judgeInputs.us_summary || {}, { vix: us.vix.value });
+          judgeInputs.vix_asof = us.vix.asof; // FRED는 게시 지연으로 2일 전 종가일 수 있음 — 근거에 날짜 표기
           sources.vix = `fred_vixcls(${us.vix.asof})`;
         }
         if (soxMissing && us.sox && us.sox.close != null) {
@@ -204,13 +205,17 @@ async function collect(opts) {
     } catch (e) { /* 수집 실패 — 결측 유지(보수) */ }
   }
 
-  // VIX 휴장 유지(군주 상책 2026-11-27): 웹·FRED 모두 당일 값이 없으면 직전 거래일
-  // overnight 캐시 값(최대 3거래일). 우선순위: 웹 > FRED > 휴장 유지.
-  const carried = carryVix({ us_summary: judgeInputs.us_summary || {} }, date, opts);
-  if (carried) {
-    judgeInputs.us_summary = Object.assign({}, judgeInputs.us_summary, { vix: carried.vix });
-    judgeInputs.vix_carried_from = carried.from;
-    sources.vix = `carried(${carried.from})`;
+  // VIX 휴장 유지(군주 상책 2026-11-27): 수집은 됐는데(us_summary 존재) VIX만 비면
+  // 직전 거래일 overnight 캐시 값(최대 3거래일). 우선순위: 웹 > FRED > 휴장 유지.
+  // 수집 전체 실패(us_summary 없음)엔 적용하지 않는다 — '휴장 유지'가 '실패 유지'로
+  // 넓어지지 않게(군사 권고 035 중간 4, 종전 동작 유지).
+  if (judgeInputs.us_summary != null && judgeInputs.us_summary.vix == null) {
+    const carried = carryVix({ us_summary: judgeInputs.us_summary }, date, opts);
+    if (carried) {
+      judgeInputs.us_summary = Object.assign({}, judgeInputs.us_summary, { vix: carried.vix });
+      judgeInputs.vix_carried_from = carried.from;
+      sources.vix = `carried(${carried.from})`;
+    }
   }
 
   // ④ 외국인 — 필드명·날짜 모두 실관찰 확인(2026-11-25) → 정상 판정. 실패 시 결측(대체 금지).
