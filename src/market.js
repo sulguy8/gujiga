@@ -222,7 +222,11 @@ async function collect(opts) {
         if (Array.isArray(bars) && bars.length >= 4) {
           const base = (state.read('reentry_record', opts) || {}).sox_base_low;
           const close = bars[bars.length - 1].close;
-          if (base != null && (close < base * 0.5 || close > base * 2)) {
+          if (base == null) {
+            // 가드의 전제(기준 저점)가 없으면 채택하지 않는다(군사 권고 038 경미 3) —
+            // 신호 3은 어차피 base 결측으로 꺼지지만, 오값이 화면·신호 1 입력에 흐르는 것 방지.
+            unverified.push(`kis_overseas_sox(기준 저점 없음 — 값 체계 확인 불가, 채택 보류)`);
+          } else if (close < base * 0.5 || close > base * 2) {
             unverified.push(`kis_overseas_sox(값 체계 불일치 — ${close} vs 기준 저점 ${base}, 채택 금지)`);
           } else {
             judgeInputs.us_summary = Object.assign({}, judgeInputs.us_summary || {}, { sox: close });
