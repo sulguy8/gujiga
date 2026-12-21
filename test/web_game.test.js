@@ -97,10 +97,10 @@ test('지령 036: GET /game 200 — 하늘·등불·성·원탁·병력·척후�
     // 관심 성(안개)·길목
     assert.match(h, /13,500~14,300/, '관심 성 가격대');
     assert.match(h, /79,160~80,755/, 'KODEX 길목은 kodex_band');
-    // 병력: 310,524원 → 31명, 출병 80,755 → 8명
+    // 병력(1만원당 1명 '버림' — 병법서 규칙): 310,524 → 31명, 출병 80,755 → 8명, 본진 229,769 → 22명
     assert.match(h, /총병력 31명/);
     assert.match(h, /출병 8명/);
-    assert.match(h, /본진 23명/);
+    assert.match(h, /본진 22명/);
     // 책사 원탁·말풍선·별
     assert.match(h, /곽가/); assert.match(h, /가후/);
     assert.match(h, /st-go/, '출병 말풍선');

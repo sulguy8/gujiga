@@ -183,7 +183,7 @@ function renderGame(opts) {
     return `<div class="card castle ${tone}">
       ${assetOrSvg(`castle_${p.symbol}.png`, SVG.castle(pnlPct == null ? '#6b7280' : pnlPct >= 0 ? '#2f8f5b' : '#c0453a'), 'castle-img', name)}
       <div class="castle-body">
-        <div class="t">${esc(name)} <span class="sub">${esc(p.symbol)} · ${p.account_type === 'real' ? '실전' : '모의'} ${p.qty}주</span></div>
+        <div class="t">${esc(name)} <span class="sub">${esc(p.symbol)} · ${p.account_type === 'real' ? '실전' : '모의'} ${esc(String(p.qty))}주</span></div>
         <div class="row">현재 ${price != null ? won(price) : '시세 없음'} · 평단 ${won(p.avg_price)}${pnlPct != null ? ` · <b class="${tone}">${pnlPct >= 0 ? '+' : ''}${num(pnlPct)}%</b>` : ''}</div>
         <div class="row">성벽 ${won(p.stop_price)}${wallPct != null ? ` (여유 ${num(wallPct)}%)` : ''} · 깃발 ${won(p.target_price)}${dday != null ? ` · 기한 D${dday >= 0 ? '-' + dday : '+' + (-dday)}` : ''}</div>
         ${prog != null ? `<div class="bar"><i style="width:${num(prog, 0)}%"></i><span>깃발까지 ${num(prog, 0)}%</span></div>` : '<div class="row dim">진행 막대: 성벽·깃발·시세 필요</div>'}
@@ -216,7 +216,7 @@ function renderGame(opts) {
     const total = g.account.start_total_eval;
     const cash = typeof g.account.start_cash === 'number' ? g.account.start_cash : total;
     const out = Math.max(0, total - cash);
-    const men = (v) => Math.round(v / 10000);
+    const men = (v) => Math.floor(v / 10000); // 병법서 규칙: 1만원당 1명 '버림'(전 모듈 floor 통일 — 군사 지적 036)
     const pctOut = total > 0 ? Math.min(100, (out / total) * 100) : 0;
     troopsHtml = `
       <div class="row">총병력 ${men(total)}명 (${won(total)}원, ${esc(g.account.snapshot_date || '')} 아침 기준)</div>
@@ -388,7 +388,8 @@ function serveAsset(query, res) {
   }
   const ext = name.split('.').pop().toLowerCase();
   const mime = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', svg: 'image/svg+xml', webp: 'image/webp' }[ext];
-  res.writeHead(200, { 'Content-Type': mime });
+  // nosniff: SVG 직접 탐색 시 스크립트 실행 면 줄이기(localhost 전용이지만 — 군사 권고 036)
+  res.writeHead(200, { 'Content-Type': mime, 'X-Content-Type-Options': 'nosniff' });
   res.end(fs.readFileSync(f));
 }
 

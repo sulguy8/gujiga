@@ -963,7 +963,13 @@ function start(opts) {
       return;
     }
     if (url === '/game/asset') { // assets/game 그림(화이트리스트 파일명만)
-      webGame.serveAsset(new URL(req.url, 'http://x').searchParams, res);
+      try {
+        webGame.serveAsset(new URL(req.url, 'http://x').searchParams, res);
+      } catch (e) {
+        // 읽기 경합·권한 오류가 프로세스를 죽이지 않게(군사 지적 036)
+        if (!res.headersSent) res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' });
+        res.end('500');
+      }
       return;
     }
     if (url === '/' || url === '/index.html') {
