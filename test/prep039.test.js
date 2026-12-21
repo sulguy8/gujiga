@@ -46,6 +46,7 @@ test('2: record-flow — 입금 기록·멱등 거부, 순투입 500,000 기준 
     const items = state.read('benchmark_flows', { dataDir: dir }).items;
     assert.equal(items.length, 2);
     assert.equal(items[1].amount, 200000);
+    assert.match(items[1].note, /지령 039/, '사유가 장부에 남는다(감사 추적 — 군사 지적 2)');
     // 멱등: 같은 (날짜·금액) 재실행 거부
     const r2 = run(['2026-12-21', '200000', '중복 시도']);
     assert.notEqual(r2.status, 0, '중복 기록 거부');

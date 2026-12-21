@@ -47,7 +47,8 @@ function record(row, opts) {
   ledger.append('core_ledger', Object.assign({ id: crypto.randomUUID(), created_at: new Date().toISOString() }, row), opts);
 }
 
-// 코어 출사표 초안(지령 031 B2 — 12/15 분기 결정: 혼합 50/50, 예산 100,000원).
+// 코어 출사표 초안(지령 031 B2 — 12/15 분기 결정: 혼합 50/50. 예산은 config 정본 —
+// 12/15 100,000원(축소 적용) → 12/21 지령 039로 300,000원 복원).
 // 규칙: 보유 몫 = 예산 × mix_ratio%(hold면 100%, signal이면 신호 4/6 충족일만 100%).
 // 분할 2회 이상 — 몫을 2트랜치로 나눔. 첫 진입은 '가격대 안'(band.low ≤ 현재가 ≤ band.high×1.02)
 // 에서만 초안 생성. 주문은 군주 '실행' 뒤에만(초안·표시까지가 코드 몫).
@@ -67,7 +68,8 @@ function draftPlan(inp, opts) {
   const tranche = Math.floor(shareWon / 2); // 분할 2회
   const lines = [];
   if (heldWon > 0) {
-    lines.push(`코어 보유 반영: 투입 ${won(heldWon)}원 · 남은 코어 여력 ${won(remainingBudget)}원(예산 ${won(c.budget_won)}원)`);
+    // 두 숫자를 병기(군사 권고 039 경미 4): 여력(예산 기준)과 지금 집행 가능한 보유 몫 잔여는 다르다
+    lines.push(`코어 보유 반영: 투입 ${won(heldWon)}원 · 남은 코어 여력 ${won(remainingBudget)}원(예산 ${won(c.budget_won)}원 기준) · 보유 몫 잔여 ${won(Math.max(0, shareWonFull - heldWon))}원`);
   }
   if (shareWon <= 0) {
     lines.push(heldWon > 0

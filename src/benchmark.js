@@ -179,10 +179,13 @@ function recordDay(day, opts) {
   return { recorded: true, row };
 }
 
-// 입출금 등록(그날 종가 매매 가정은 recordDay가 반영)
+// 입출금 등록(그날 종가 매매 가정은 recordDay가 반영). note는 감사 추적용 선택 필드
+// (지령 039 군사 지적 2 — 수기 기록 도구의 사유가 장부에 남아야 한다).
 function recordFlow(flow, opts) {
   const b = state.read('benchmark_flows', opts) || { items: [] };
-  b.items.push({ date: flow.date, account: flow.account, amount: flow.amount });
+  const row = { date: flow.date, account: flow.account, amount: flow.amount };
+  if (flow.note) row.note = String(flow.note).slice(0, 200);
+  b.items.push(row);
   state.write('benchmark_flows', b, opts);
   return { ok: true };
 }
