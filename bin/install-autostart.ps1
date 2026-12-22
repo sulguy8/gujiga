@@ -41,6 +41,8 @@ Write-Host "  트리거 : 로그온 시(사용자 $env:USERNAME)"
 Write-Host "  동작   : powershell 숨김 창에서 npm start (저장소: $repo)"
 Write-Host "  재시도 : 실패 시 1분 간격 3회 (StartWhenAvailable 포함)"
 Write-Host "  로그   : $logDir\autostart-*.log"
+Write-Host "  실제 Argument(등록 때 그대로 쓰임):"
+Write-Host "    -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -Command `"$cmd`""
 
 if (-not $Apply) {
   Write-Host ""

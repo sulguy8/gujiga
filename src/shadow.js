@@ -271,7 +271,7 @@ function detectUnexplainedFlow(date, opts) {
     const qty = r.detail && r.detail.filled != null ? r.detail.filled : r.qty;
     const unit = r.detail && r.detail.avgFill != null ? r.detail.avgFill : r.price;
     return {
-      fillDate: String(r.created_at || '').slice(0, 10),
+      fillDate: kstParts(r.created_at).date, // KST 통일(군사 경미 — 장 전 접수 UTC 경계)
       signed: (r.side === 'sell' ? 1 : -1) * (unit * qty),
     };
   });
@@ -282,7 +282,7 @@ function detectUnexplainedFlow(date, opts) {
   const externalKeys = new Set(readLog(dataDir, 'trade_result')
     .filter((t) => typeof t.close_key === 'string' && t.close_key.startsWith('real:'))
     .map((t) => t.close_key.slice(5)));
-  const fillOdnos = new Set(orderRows.filter((r) => ['filled', 'partial'].includes(r.status)).map((r) => r.broker_order_no));
+  const fillOdnos = new Set(orderRows.filter((r) => r.account_type === 'real' && ['filled', 'partial'].includes(r.status)).map((r) => r.broker_order_no));
   for (const r of orderRows) {
     if (r.account_type !== 'real' || r.side !== 'sell' || r.status !== 'submitted') continue;
     if (!externalKeys.has(r.broker_order_no) || fillOdnos.has(r.broker_order_no)) continue;
@@ -302,14 +302,36 @@ function detectUnexplainedFlow(date, opts) {
   const suppress = (reason, matched) => {
     logJob('note', 'flow_suppressed', date, opts, { amount: unexplained, reason, matched });
   };
-  // 억제 1: 정식 기록(benchmark_flows)과 같은 금액·±1영업일 — 이미 군주가 record-flow로 확정한 입출금
+  // 억제 1: 정식 기록(benchmark_flows)과 같은 금액·±1영업일 — 이미 군주가 record-flow로 확정한 입출금.
+  // 1기록 1소진(군사 지적 040 중간 2): 과거 flow_suppressed가 이미 쓴 기록은 재사용 금지 —
+  // 같은 금액의 '기록 안 된' 신규 입금이 옛 기록에 또 매칭돼 삼켜지는 것 방지.
+  const usedRecords = new Set(readLog(dataDir, 'shadow_job_log')
+    .filter((r) => r.job === 'flow_suppressed' && r.reason === 'recorded_flow' && r.matched)
+    .map((r) => `${r.matched.date}|${r.matched.amount}`));
+  // ±1영업일: 두 날짜 사이의 '거래일 수'가 1 이하(주말·휴장 건너뜀 — 달력 3일 근사보다 좁고 정확)
+  const tradingDayGap = (a, b) => {
+    const [lo, hi] = a <= b ? [a, b] : [b, a];
+    let d = new Date(`${lo}T00:00:00`);
+    const end = new Date(`${hi}T00:00:00`);
+    let n = 0;
+    let guard = 0;
+    while (guard++ < 20 && d < end) {
+      d = new Date(d.getTime() + 864e5);
+      const ds = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+      if (calendar.isTradingDay(ds, opts)) n++;
+    }
+    return n;
+  };
   const flowsReal = ((state.read('benchmark_flows', opts) || { items: [] }).items).filter((f) => f.account === 'real');
-  const dayDiff = (a, b) => Math.abs((new Date(`${a}T00:00:00`) - new Date(`${b}T00:00:00`)) / 864e5);
-  const known = flowsReal.find((f) => Math.abs(unexplained - f.amount) <= tol(f.amount) && dayDiff(f.date, date) <= 3);
+  const known = flowsReal.find((f) => Math.abs(unexplained - f.amount) <= tol(f.amount)
+    && tradingDayGap(f.date, date) <= 1 && !usedRecords.has(`${f.date}|${f.amount}`));
   if (known) return suppress('recorded_flow', { date: known.date, amount: known.amount });
-  // 억제 2: 아직 정산 전(정산일 > 오늘) 체결 1건과 금액이 맞으면 — 브로커 정산일 편차 흡수
+  // 억제 2: 아직 정산 전(정산일 > 오늘) 체결 1건과 금액·'부호'가 맞으면 — 브로커 정산일 편차 흡수.
+  // 부호 일치(군사 지적 040 중간 1): 조기 매수 정산은 둘 다 음수, 조기 매도 정산은 둘 다 양수 —
+  // 미정산 '매수'가 진짜 '입금'(+)을 삼키지 못하게 한다.
   const unsettled = fills.filter((f) => settleDate(f.fillDate, opts) > date);
-  const lag = unsettled.find((f) => Math.abs(Math.abs(unexplained) - Math.abs(f.signed)) <= tol(f.signed));
+  const lag = unsettled.find((f) => Math.sign(unexplained) === Math.sign(f.signed)
+    && Math.abs(unexplained - f.signed) <= tol(f.signed));
   if (lag) return suppress('settlement_lag', { fillDate: lag.fillDate, amount: lag.signed });
 
   ledger.append('flow_pending', {

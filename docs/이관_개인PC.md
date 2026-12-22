@@ -35,7 +35,7 @@
 
 | 키 | 명령 |
 |---|---|
-| KIS(모의·실전) | `node bin\convert-secrets.js` — 안내에 따라 앱키·시크릿·계좌 입력 → GUJIGA_KIS_KEYS 경로의 .enc 생성 |
+| KIS(모의·실전) | ① 평문 키 파일을 임시로 작성(예: `C:\Users\<이름>\kis-keys.json`) — 내용 형식: `{"mock":{"appkey":"...","appsecret":"...","account":"모의 계좌번호"},"real":{"appkey":"...","appsecret":"...","account":"실전 계좌번호"}}` ② `node bin\convert-secrets.js C:\Users\<이름>\kis-keys.json` → 같은 자리에 `.enc` 생성(왕복 검증 포함) ③ 관문 기동 전 `$env:GUJIGA_KIS_KEYS = 'C:\Users\<이름>\kis-keys.json.enc'`(영구로 하려면 사용자 환경변수 등록) ④ **평문 파일 삭제**(스크립트는 안 지움 — .enc 동작 확인 뒤 직접) |
 | DART | `$env:DART_API_KEY='키'; node bin\register-dart-key.js; Remove-Item Env:DART_API_KEY` |
 | FRED | `$env:FRED_API_KEY='키'; node bin\register-fred-key.js; Remove-Item Env:FRED_API_KEY` |
 | 텔레그램(선택) | `$env:TG_TOKEN='토큰'; $env:TG_CHAT='chat_id'; node bin\register-telegram.js; Remove-Item Env:TG_TOKEN; Remove-Item Env:TG_CHAT` |

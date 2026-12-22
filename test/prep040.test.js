@@ -109,6 +109,37 @@ test('A: 정산일 편차(브로커가 하루 먼저 반영)는 미정산 체결
   }
 });
 
+test('A: 부호 가드 — 미정산 "매수"가 같은 금액의 진짜 "입금"을 삼키지 않는다(군사 지적 1)', () => {
+  const dir = makeTmpDir();
+  try {
+    fill(dir, '2026-12-21', 'buy', 80725, '0000203700'); // 미정산 매수 -80,725
+    snap(dir, '2026-12-21', 310524);
+    snap(dir, '2026-12-22', 391249); // +80,725 — 금액은 같지만 '입금'(+)
+    shadow.detectUnexplainedFlow('2026-12-22', { dataDir: dir });
+    const p = rows(dir, 'flow_pending');
+    assert.equal(p.length, 1, '부호가 다르면 상계 금지 — 입금으로 감지');
+    assert.equal(p[0].amount, 80725);
+  } finally {
+    rm(dir);
+  }
+});
+
+test('A: 1기록 1소진 — 옛 기록이 같은 금액의 "기록 안 된" 신규 입금을 또 삼키지 않는다(군사 지적 2)', () => {
+  const dir = makeTmpDir();
+  try {
+    state.write('benchmark_flows', { items: [{ date: '2026-12-21', account: 'real', amount: 200000 }] }, { dataDir: dir });
+    snap(dir, '2026-12-21', 310524);
+    snap(dir, '2026-12-22', 510524);
+    shadow.detectUnexplainedFlow('2026-12-22', { dataDir: dir }); // 기록 소진(suppressed)
+    assert.equal(rows(dir, 'flow_pending').length, 0);
+    snap(dir, '2026-12-23', 710524); // 같은 금액 신규 +200,000 — 기록 없음
+    shadow.detectUnexplainedFlow('2026-12-23', { dataDir: dir });
+    assert.equal(rows(dir, 'flow_pending').length, 1, '소진된 기록 재사용 금지 — 신규 입금 감지');
+  } finally {
+    rm(dir);
+  }
+});
+
 test('A: 매도 대금 D+2 — 매도 후 이틀 뒤 입금은 체결로 설명(오탐 0)', () => {
   const dir = makeTmpDir();
   try {
