@@ -220,6 +220,32 @@ async function runSnapshot(date, opts) {
 // --- 입금 감지(출사표 003 개정 — '현금(예수금)' 기준) ---
 // 군사 검토: 총평가에는 미실현 평가손익이 섞여 매일 오탐 — 예수금 변동에서 체결 현금 흐름
 // (매수 대금 −, 매도 대금 +)을 뺀 '미설명 현금 흐름'만 감지한다. 자동 확정 금지(확인 대기).
+//
+// 정산일 모델(지령 040 A — 12월 오탐 7건 수술점): KIS 예수금(dnca_tot_amt)은 체결
+// 'D+2 영업일' 정산 때 움직인다. 종전처럼 체결 '당일'에 현금이 빠졌다고 가정하면
+// 체결~정산 사이의 정상 시차가 전부 입출금으로 오인된다(12/7 +89,253 등 7건 전부).
+// 설명 체결 = '정산일이 (직전 스냅샷일, 오늘] 구간'인 체결(체결가 우선, 주문가 폴백).
+// 억제 1: benchmark_flows(record-flow 정식 기록)와 같은 금액·±1영업일이면 추정 생략.
+// 억제 2: 잔차가 '아직 정산 전인 체결 1건'과 오차 내로 맞으면 생략(정산일 편차 흡수).
+// 생략은 shadow_job_log(flow_suppressed)에 남긴다 — 감사 추적.
+
+// 체결일 → 정산일(D+2 영업일). 캘린더 기준, 연휴 대비 최대 15일 탐색.
+function settleDate(fillDate, opts) {
+  let d = fillDate;
+  for (let i = 0; i < 2; i++) {
+    let t = new Date(`${d}T00:00:00`);
+    let found = null;
+    for (let k = 0; k < 15; k++) {
+      t = new Date(t.getTime() + 864e5);
+      const ds = `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-${String(t.getDate()).padStart(2, '0')}`;
+      if (calendar.isTradingDay(ds, opts)) { found = ds; break; }
+    }
+    if (!found) return d;
+    d = found;
+  }
+  return d;
+}
+
 function detectUnexplainedFlow(date, opts) {
   const dataDir = paths.resolveDataDir(opts);
   if (readLog(dataDir, 'flow_pending').some((r) => r.date === date)) return; // 멱등(일 1회)
@@ -231,20 +257,88 @@ function detectUnexplainedFlow(date, opts) {
   const prev = snaps[snaps.length - 2];
   if (today.snapshot_date !== date) return;
   const diffCash = today.start_cash - prev.start_cash;
-  // 체결 현금 흐름(직전 스냅샷일 이후): 매도 +, 매수 −. 체결(filled/partial)만.
-  const explained = readLog(dataDir, 'order_log')
-    .filter((r) => r.account_type === 'real'
-      && ['filled', 'partial'].includes(r.status)
-      && String(r.created_at || '').slice(0, 10) >= prev.snapshot_date
-      && String(r.created_at || '').slice(0, 10) < date)
-    .reduce((s, r) => s + (r.side === 'sell' ? r.amount : -r.amount), 0);
+
+  // 실전 체결(중복 행 방어: 같은 주문번호·방향·상태는 1건만 — 2행 패턴의 filled는 1개뿐)
+  const orderRows = readLog(dataDir, 'order_log');
+  const seen = new Set();
+  const fills = orderRows.filter((r) => {
+    if (r.account_type !== 'real' || !['filled', 'partial'].includes(r.status)) return false;
+    const key = `${r.broker_order_no}|${r.side}|${r.status}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  }).map((r) => {
+    const qty = r.detail && r.detail.filled != null ? r.detail.filled : r.qty;
+    const unit = r.detail && r.detail.avgFill != null ? r.detail.avgFill : r.price;
+    return {
+      fillDate: kstParts(r.created_at).date, // KST 통일(군사 경미 — 장 전 접수 UTC 경계)
+      signed: (r.side === 'sell' ? 1 : -1) * (unit * qty),
+    };
+  });
+  // 외부 체결 보강(12/21 잔존 오탐의 원인): Aside가 접수한 상시 깃발 매도는 order_log에
+  // submitted만 있고 filled 행이 없다(체결은 watchRealRetreats가 trade_result close_key로 인지).
+  // trade_result에 close_key 'real:<odno>'가 있는 submitted 매도는 '체결 확인된 외부 매도'로
+  // 설명에 넣는다(지정가 체결이라 price×qty — 수수료·세 잔차는 허용 오차가 흡수).
+  const externalKeys = new Set(readLog(dataDir, 'trade_result')
+    .filter((t) => typeof t.close_key === 'string' && t.close_key.startsWith('real:'))
+    .map((t) => t.close_key.slice(5)));
+  const fillOdnos = new Set(orderRows.filter((r) => r.account_type === 'real' && ['filled', 'partial'].includes(r.status)).map((r) => r.broker_order_no));
+  for (const r of orderRows) {
+    if (r.account_type !== 'real' || r.side !== 'sell' || r.status !== 'submitted') continue;
+    if (!externalKeys.has(r.broker_order_no) || fillOdnos.has(r.broker_order_no)) continue;
+    if (seen.has(`${r.broker_order_no}|ext`)) continue;
+    seen.add(`${r.broker_order_no}|ext`);
+    fills.push({ fillDate: kstParts(r.created_at).date, signed: r.price * r.qty });
+  }
+
+  // 설명: '정산일'이 (직전 스냅샷일, 오늘] 인 체결 — 아침 예수금엔 그 구간 정산분이 반영돼 있다
+  const explained = fills
+    .filter((f) => { const s = settleDate(f.fillDate, opts); return s > prev.snapshot_date && s <= date; })
+    .reduce((s, f) => s + f.signed, 0);
   const unexplained = diffCash - explained;
+  const tol = (a) => Math.max(1000, Math.abs(a) * 0.005); // 수수료·세금 잔차 허용
   if (Math.abs(unexplained) < 1000) return; // 잡음 무시
+
+  const suppress = (reason, matched) => {
+    logJob('note', 'flow_suppressed', date, opts, { amount: unexplained, reason, matched });
+  };
+  // 억제 1: 정식 기록(benchmark_flows)과 같은 금액·±1영업일 — 이미 군주가 record-flow로 확정한 입출금.
+  // 1기록 1소진(군사 지적 040 중간 2): 과거 flow_suppressed가 이미 쓴 기록은 재사용 금지 —
+  // 같은 금액의 '기록 안 된' 신규 입금이 옛 기록에 또 매칭돼 삼켜지는 것 방지.
+  const usedRecords = new Set(readLog(dataDir, 'shadow_job_log')
+    .filter((r) => r.job === 'flow_suppressed' && r.reason === 'recorded_flow' && r.matched)
+    .map((r) => `${r.matched.date}|${r.matched.amount}`));
+  // ±1영업일: 두 날짜 사이의 '거래일 수'가 1 이하(주말·휴장 건너뜀 — 달력 3일 근사보다 좁고 정확)
+  const tradingDayGap = (a, b) => {
+    const [lo, hi] = a <= b ? [a, b] : [b, a];
+    let d = new Date(`${lo}T00:00:00`);
+    const end = new Date(`${hi}T00:00:00`);
+    let n = 0;
+    let guard = 0;
+    while (guard++ < 20 && d < end) {
+      d = new Date(d.getTime() + 864e5);
+      const ds = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+      if (calendar.isTradingDay(ds, opts)) n++;
+    }
+    return n;
+  };
+  const flowsReal = ((state.read('benchmark_flows', opts) || { items: [] }).items).filter((f) => f.account === 'real');
+  const known = flowsReal.find((f) => Math.abs(unexplained - f.amount) <= tol(f.amount)
+    && tradingDayGap(f.date, date) <= 1 && !usedRecords.has(`${f.date}|${f.amount}`));
+  if (known) return suppress('recorded_flow', { date: known.date, amount: known.amount });
+  // 억제 2: 아직 정산 전(정산일 > 오늘) 체결 1건과 금액·'부호'가 맞으면 — 브로커 정산일 편차 흡수.
+  // 부호 일치(군사 지적 040 중간 1): 조기 매수 정산은 둘 다 음수, 조기 매도 정산은 둘 다 양수 —
+  // 미정산 '매수'가 진짜 '입금'(+)을 삼키지 못하게 한다.
+  const unsettled = fills.filter((f) => settleDate(f.fillDate, opts) > date);
+  const lag = unsettled.find((f) => Math.sign(unexplained) === Math.sign(f.signed)
+    && Math.abs(unexplained - f.signed) <= tol(f.signed));
+  if (lag) return suppress('settlement_lag', { fillDate: lag.fillDate, amount: lag.signed });
+
   ledger.append('flow_pending', {
     id: crypto.randomUUID(), date, amount: unexplained,
     prev_cash: prev.start_cash, today_cash: today.start_cash, explained_cash: explained,
     status: 'awaiting_confirm',
-    note: '입출금 추정(현금 기준) — 군주 확인 후 확정(자동 확정 금지)',
+    note: '입출금 추정(정산일 기준) — 군주 확인 후 확정(자동 확정 금지)',
     created_at: new Date().toISOString(),
   }, opts);
 }
@@ -1180,4 +1274,4 @@ async function runOnce(opts) {
   return { trading: true, date, ran, missed };
 }
 
-module.exports = { runOnce, updateSoxWindow, compareWithAside, watchSorties, watchRealRetreats, runSnapshot, syncSignal1FromAside, buildCouncilAgendas, checkPositionBalanceMismatch, JOBS };
+module.exports = { runOnce, updateSoxWindow, compareWithAside, watchSorties, watchRealRetreats, runSnapshot, syncSignal1FromAside, buildCouncilAgendas, checkPositionBalanceMismatch, detectUnexplainedFlow, settleDate, JOBS };
