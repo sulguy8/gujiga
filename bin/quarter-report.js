@@ -113,9 +113,11 @@ function agenda24() {
     const mp = perf.filter((p) => monthOf(p.date) === m);
     const mb = bench.filter((b) => monthOf(b.date) === m);
     const r1 = mp.length >= 2 && mp[0].v > 0 ? Math.round(((mp[mp.length - 1].v / mp[0].v) - 1) * 1000) / 10 : null;
-    const r2 = mb.length >= 2 ? Math.round(((mb[mb.length - 1].real_value / mb[0].real_value) - 1) * 1000) / 10 : null;
+    // 기준선 월별은 지수 가격비(kodex_close) — real_value는 월중 입출금 때 유닛이 바뀌어 왜곡(군사 지적 042)
+    const r2 = mb.length >= 2 ? Math.round(((mb[mb.length - 1].kodex_close / mb[0].kodex_close) - 1) * 1000) / 10 : null;
     L.push(`| ${m} | ${pct(r1)}% | ${pct(r2)}% | ${r1 != null && r2 != null ? pct(Math.round((r1 - r2) * 10) / 10) : '기록 없음'} |`);
   }
+  L.push('', '월별 산식: 실전 = 입출금 복원 성과 곡선(월 첫→마지막 스냅샷), 기준선 = KODEX 종가 가격비(입출금 무관).');
   // 세력전(모의): 누적 실현손익 + 월별 실현손익 합(trade_result nation별)
   let ledgers = null;
   try { ledgers = nation.computeLedger({}).ledgers; } catch (e) { /* 집계 실패 — 기록 없음 */ }
@@ -152,10 +154,13 @@ function agenda3() {
   const L = ['## 안건 3. 추가 매수 원칙 — 신호등 단계 발동과 이후 지수(기록 집계만)', ''];
   const dir = path.join(D, 'market_snapshot');
   if (!fs.existsSync(dir)) return [...L, '스냅샷 없음 — 기록 없음'];
-  const days = fs.readdirSync(dir).filter((f) => /^\d{4}-\d{2}-\d{2}\.json$/.test(f)).map((f) => f.slice(0, 10)).filter(inRange).sort();
+  const days = [...new Set(fs.readdirSync(dir).filter((f) => /^\d{4}-\d{2}-\d{2}/.test(f) && f.endsWith('.json')).map((f) => f.slice(0, 10)))].filter(inRange).sort();
+  // 단계는 '그날의 정본'(최신 재판정 rN — 시스템이 읽는 값과 동일, 군사 지적 042: 첫 기록 기준이면
+  // 11/30 s1처럼 1분 뒤 번복된 값이 발동으로 집계된다)
+  const market = require('../src/market');
   const stageOf = {};
   for (const d of days) {
-    try { stageOf[d] = JSON.parse(fs.readFileSync(path.join(dir, `${d}.json`), 'utf8')).stage; } catch (e) { /* skip */ }
+    try { const s = market.loadSnapshot(d, {}); if (s) stageOf[d] = s.stage; } catch (e) { /* skip */ }
   }
   const closes = new Map(ledgerRows('benchmark').map((r) => [r.date, r.kodex_close]));
   const closeDates = [...closes.keys()].sort();
@@ -192,6 +197,7 @@ function agenda3() {
     L.push(`| ${KO[st]} | ${a ? a.n : 0} | ${a ? avg(a.r5) : '기록 없음'} | ${a ? avg(a.r20) : '기록 없음'} |`);
   }
   L.push('', `발동일 목록: ${events.map((e) => `${e.date}(${KO[e.stage] || e.stage})`).join(' · ') || '없음'}`);
+  L.push('기준: 각 날짜의 정본 스냅샷(최신 재판정 rN — 첫 기록이 번복된 날은 번복 후 값). 발동일이 기준선 원장에 없으면 다음 거래일 종가를 기점으로 계산.');
   L.push('주의: gujiga 스냅샷 기준 — 11~12월은 미국장 결측으로 단계가 보수적(Aside보다 낮게) 기록된 구간 있음(검증표 035·038 참조).');
   return L;
 }
@@ -202,8 +208,28 @@ function agenda5() {
   let ranks = {};
   try { ranks = JSON.parse(fs.readFileSync(path.join(D, 'council', 'ranks.json'), 'utf8')); } catch (e) { /* 없음 */ }
   const g = growth.summary({});
-  L.push('| 책사 | 관직 | 판정 | 적중률 | 최근10 | 참군 기준(10건·60%) | 성장 사례(재료/해석/운/미분류) | 교훈(상태) |');
-  L.push('|---|---|---|---|---|---|---|---|');
+  // 신뢰도 '추이'(지령 A-5): scored_at 주 단위 적중/판정 — 책사별 시계열
+  const rows = council.readVerdicts({});
+  const byId = new Map(rows.filter((r) => !r.type).map((r) => [r.id, r]));
+  const weekKey = (d) => {
+    const t = new Date(`${d}T00:00:00`);
+    t.setDate(t.getDate() - ((t.getDay() + 6) % 7)); // 그 주 월요일
+    return t.toISOString().slice(0, 10);
+  };
+  const trend = {};
+  for (const s of rows.filter((r) => r.type === 'score' && (r.horizon || 5) === 5 && ['hit', 'miss'].includes(r.score_result) && inRange(r.scored_at))) {
+    const v = byId.get(s.verdict_id);
+    if (!v) continue;
+    const k = `${v.advisor}|${weekKey(s.scored_at)}`;
+    const a = (trend[k] = trend[k] || { hit: 0, n: 0 });
+    a.n++;
+    if (s.score_result === 'hit') a.hit++;
+  }
+  const trendOf = (adv) => Object.entries(trend).filter(([k]) => k.startsWith(adv + '|'))
+    .sort((a, b) => a[0].localeCompare(b[0]))
+    .map(([k, a]) => `${k.split('|')[1].slice(5)}주 ${a.hit}/${a.n}`).join(' · ') || '-';
+  L.push('| 책사 | 관직 | 판정 | 적중률 | 최근10 | 주별 추이(적중/판정) | 참군 기준(10건·60%) | 성장 사례(재료/해석/운/미분류) | 교훈(상태) |');
+  L.push('|---|---|---|---|---|---|---|---|---|');
   const KO_ST = { candidate: '후보', review_wait: '심사 대기', trial: '시험 중', applied: '반영', discarded: '폐기' };
   const advisors = [...new Set([...Object.keys(ranks), ...Object.keys(g.byAdvisor)])].sort();
   for (const a of advisors) {
@@ -211,7 +237,7 @@ function agenda5() {
     const ga = g.byAdvisor[a] || { cases: 0, 재료: 0, 해석: 0, 운: 0, 미분류: 0 };
     const les = g.lessons.filter((l) => l.advisor === a && l.status !== 'discarded');
     const meets = (r.total_judged >= 10 && r.hit_rate >= 60) ? '충족' : `미충족(${r.total_judged || 0}건·${r.hit_rate != null ? r.hit_rate : '-'}%)`;
-    L.push(`| ${a} | ${r.label || '-'} | ${r.total_judged != null ? r.total_judged : 0} | ${r.hit_rate != null ? r.hit_rate + '%' : '기록 없음'} | ${r.recent10_hit_rate != null ? r.recent10_hit_rate + '%' : '-'} | ${meets} | ${ga.cases}(${ga['재료']}/${ga['해석']}/${ga['운']}/${ga['미분류']}) | ${les.length ? les.map((l) => `${KO_ST[l.status]}x${l.count}`).join(', ') : '-'} |`);
+    L.push(`| ${a} | ${r.label || '-'} | ${r.total_judged != null ? r.total_judged : 0} | ${r.hit_rate != null ? r.hit_rate + '%' : '기록 없음'} | ${r.recent10_hit_rate != null ? r.recent10_hit_rate + '%' : '-'} | ${trendOf(a)} | ${meets} | ${ga.cases}(${ga['재료']}/${ga['해석']}/${ga['운']}/${ga['미분류']}) | ${les.length ? les.map((l) => `${KO_ST[l.status]}x${l.count}`).join(', ') : '-'} |`);
   }
   L.push('', '교훈 장부(폐기 제외):');
   for (const l of g.lessons.filter((x) => x.status !== 'discarded')) {
@@ -239,6 +265,9 @@ function agenda6() {
     L.push(`| ${id} | ${mine.length} | ${s} | ${f} | ${p} | ${mine.length === 0 && p === 0 ? '기록 없음' : ''} |`);
   }
   if (pend.length) L.push('', `판정 대기 합계 ${pend.length}건 — 회군의 trade 증거는 판정식이 없으면 군주 확정(관문 /judgments) 전까지 여기 머문다.`);
+  const ebAll = (state.read('evidence_book', {}) || { items: [] }).items;
+  const outOfRange = ebAll.length - eb.length;
+  if (outOfRange > 0) L.push(`구간(${FROM}~) 이전의 관찰 증거 ${outOfRange}건은 표에서 제외(기간 집계 원칙 — 증거 부재가 아님).`);
   L.push('');
   L.push('- C1 날씨 판정 세부(주간 0/4·누적 3/8)·화공 금지 기회비용(알지노믹스·RFHIC, 표본 2)은 **Aside 군영.md 메모가 정본** — gujiga 장부엔 해당 집계 없음(기록 없음으로 처리, 추정 금지).');
   return L;
@@ -273,7 +302,8 @@ function agenda79() {
     L.push(`| ${job} | ${a.run} | ${a.late} | ${total ? pct(Math.round((a.late / total) * 1000) / 10) : '0'}% |`);
   }
   if (!Object.keys(byJob).length) L.push('| 기록 없음 | - | - | - |');
-  L.push('(Aside 루틴 실행 시각은 Aside 보고 note의 산문 기록뿐 — 수치 집계 불가, 기록 없음 처리)');
+  L.push('관문 꺼짐 시각·지속 시간: 기록 없음(꺼짐 시각을 적는 장부가 없음 — gatekeeper 로그는 기동 중 기록만).');
+  L.push('(Aside 루틴 실행 시각: 보고 note에 산문으로 존재하나 파싱 미시도 — 추정 금지 우선. 수치가 필요하면 군사가 구조화 기록 후 재집계)');
   L.push('', '동결 예외 목록(동결 원칙 2026-12-17 이후):');
   L.push('1. 게임 화면 1단계(지령 036, 군주 12/21 중책 — 보기 전용·매매 영향 0)');
   L.push('2. 책사 성장 일지(Aside 기록, 군주 12/23 상책 — 기록만)');
@@ -282,22 +312,26 @@ function agenda79() {
 }
 
 // ---------- B. 승인 카드 목록 ----------
+// 실제 대기 카드 기준(12/23 스캔 — 군사 지적 042: 지령 B의 예시 목록(REQ-021 등)은 이미
+// approved된 구버전이었다). 스캔이 정본이므로 여기 없는 카드는 기본 문구로 나간다.
 const CARD_META = {
-  'REQ-021': { what: '설정·판단 입력 정의 문서(신호 1 LLM 판정·신호 5 파일화 — 이미 구현·병합됨)', ifNot: '문서-코드 불일치 상태 지속(코드 동작엔 영향 없음)', rec: '승인' },
-  'REQ-022': { what: '시장 데이터 수집 정의(SOX KIS 폴백·VIX FRED — 구현됨)', ifNot: '문서-코드 불일치 지속', rec: '승인' },
-  'REQ-027': { what: '기준선·입출금 정의(정산일 모델·record-flow — 구현됨)', ifNot: '문서-코드 불일치 지속', rec: '승인' },
-  'ARC-003': { what: '관문 화이트리스트 경계(초안·접힘 제외 — 구현됨)', ifNot: '문서-코드 불일치 지속', rec: '승인' },
-  'ARC-005': { what: '키 관리·이관 패키지 기록', ifNot: '문서-코드 불일치 지속', rec: '승인' },
-  'ARC-006': { what: '텔레그램 수신 경로 기록', ifNot: '문서-코드 불일치 지속', rec: '승인' },
-  'ARC-008': { what: '수집기 목록(FRED·Stooq·KIS 폴백) 기록', ifNot: '문서-코드 불일치 지속', rec: '승인' },
-  'DAT-005': { what: 'watchlist 정의(draft·archived 상태 — 구현됨)', ifNot: '문서-코드 불일치 지속', rec: '승인' },
-  'DAT-006': { what: 'position 정의(balance_mismatch 등 — 구현됨)', ifNot: '문서-코드 불일치 지속', rec: '승인' },
-  'DAT-013': { what: 'market_snapshot 정의(signal1_source 등 — 구현됨)', ifNot: '문서-코드 불일치 지속', rec: '승인' },
-  'REQ-039': { what: '척후 근접 알림 규칙(신호등 4/6 확인 — 구현됨)', ifNot: '문서-코드 불일치 지속', rec: '승인' },
-  'REQ-042': { what: '코어 운용 설정·보유 반영(구현됨)', ifNot: '문서-코드 불일치 지속', rec: '승인' },
-  'REQ-045': { what: '텔레그램 수신(현황·STOP) 요구사항 — 신규 draft', ifNot: '수신 기능의 정본 문서 부재(기능은 이미 동작)', rec: '승인' },
-  'REQ-046': { what: '책사 성장 체계 요구사항 — 신규 draft', ifNot: '성장 체계의 정본 문서 부재(기능은 이미 동작)', rec: '승인' },
-  'SCR-011': { what: '적벽 군영 게임 화면 정의 — 신규 draft', ifNot: '화면 정본 문서 부재(화면은 이미 동작)', rec: '승인' },
+  'ARC-010': { what: '책사단 호출 구조(규칙 3 + AI 1회 4목소리 — 구현·운영 중, 034~041 보강 반영)', ifNot: '문서-코드 불일치 지속(동작 영향 없음)', rec: '승인' },
+  'DAT-014': { what: '책사 판정 장부 CouncilVerdict 정의(운영 중인 장부)', ifNot: '문서-코드 불일치 지속', rec: '승인' },
+  'DAT-016': { what: '일봉 히스토리 캐시 정의(백테스트 수집 — 운영 중)', ifNot: '문서-코드 불일치 지속', rec: '승인' },
+  'DAT-018': { what: '정찰 실험 장부 ScoutLedger 정의(측정 기록 — 운영 중)', ifNot: '문서-코드 불일치 지속', rec: '승인' },
+  'DAT-019': { what: '책사 부대 장부 CorpsLedger 정의(모의 전용 — 운영 중)', ifNot: '문서-코드 불일치 지속', rec: '승인' },
+  'REQ-028': { what: '책사 의견 생성 요구(13인 체계 — 구현·운영 중)', ifNot: '문서-코드 불일치 지속', rec: '승인' },
+  'REQ-041': { what: '정찰대 제도(1주 실전 측정 — 현재 발효 상태, active:true)', ifNot: '발효 중 제도의 정본 미승인 상태 지속', rec: '검토 후 승인(제도 조항 확인)' },
+  'REQ-042': { what: '코어 운용 설정·보유 반영(예산 30만 복원 — 구현됨)', ifNot: '문서-코드 불일치 지속', rec: '승인' },
+  'REQ-043': { what: '책사 부대 모의 실험(병권 5인 — 운영 중, 실전 미연결)', ifNot: '문서-코드 불일치 지속', rec: '승인' },
+  'REQ-044': { what: '알림 [결정]/[정보] 분류 규칙(구현·운영 중)', ifNot: '문서-코드 불일치 지속', rec: '승인' },
+  'RET-002': { what: '지령 026 백테스트 묶음 회고(결론 기록 — 사실 문서)', ifNot: '회고 기록 미정본 상태 지속', rec: '승인' },
+  'TSK-025': { what: '책사단 엔진 구현 작업 기록(완료)', ifNot: '작업 완료 기록 미정본', rec: '승인' },
+  'TSK-028': { what: 'Aside council 시범 기록 이관 작업(완료)', ifNot: '작업 완료 기록 미정본', rec: '승인' },
+  'TSK-029': { what: '장송용 DART 공시 수집 작업(완료·운영 중)', ifNot: '작업 완료 기록 미정본', rec: '승인' },
+  'REQ-045': { what: '텔레그램 수신(현황·STOP) 요구사항 — 신규 draft(기능은 이미 동작)', ifNot: '수신 기능의 정본 문서 부재', rec: '승인' },
+  'REQ-046': { what: '책사 성장 체계 요구사항 — 신규 draft(기능은 이미 동작)', ifNot: '성장 체계의 정본 문서 부재', rec: '승인' },
+  'SCR-011': { what: '적벽 군영 게임 화면 정의 — 신규 draft(화면은 이미 동작)', ifNot: '화면 정본 문서 부재', rec: '승인' },
 };
 function approvalCards() {
   const docsDir = path.join(__dirname, '..', '.octet', 'worktrees', 'docs');
