@@ -1,6 +1,6 @@
 // 적벽 군영 클라이언트(지령 043) — 보기 전용: 서버 쓰기 0(본 사건은 localStorage만).
 // 외부 참조 0: three.js는 로컬 vendoring(/game/vendor/...), 소리는 WebAudio 합성음(기본 꺼짐).
-import { filterUnseen, ambientScenes, shouldUse3D, motionLevel, mapCastles, BIG_TYPES } from './scenes.js';
+import { filterUnseen, ambientScenes, shouldUse3D, motionLevel, mapCastles, createFpsMeter, BIG_TYPES } from './scenes.js';
 
 const DATA = window.GAME_DATA || { events: [], state: {} };
 const reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -107,61 +107,128 @@ async function initStage() {
   try {
     const THREE = await import('./vendor/three.module.min.js');
     const canvas = document.getElementById('stage3d');
-    const renderer = new THREE.WebGLRenderer({ canvas, antialias: false });
+    // alpha: 하늘은 CSS 그라데이션(천시별 — 지령 044 B1, 완전 검정 금지)이 비치게 투명 렌더
+    const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, alpha: true });
+    renderer.setClearColor(0x000000, 0);
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
     const scene = new THREE.Scene();
-    scene.fog = new THREE.Fog(0x141a24, 14, 30);
+    scene.fog = new THREE.Fog(0x46546a, 16, 34); // 약한 거리 안개(B3)
     const cam = new THREE.PerspectiveCamera(50, 2, 0.1, 100);
-    cam.position.set(0, 7, 11);
-    scene.add(new THREE.AmbientLight(0x8899bb, 0.9));
-    const sun = new THREE.DirectionalLight(0xffe2a8, DATA.state.weather === 'attack' ? 1.3 : 0.6);
-    sun.position.set(5, 8, 3);
+    scene.add(new THREE.AmbientLight(0xaabbcc, 0.9));
+    const sun = new THREE.DirectionalLight(0xffe2a8, DATA.state.weather === 'attack' ? 1.2 : DATA.state.weather === 'defense' ? 0.45 : 0.75);
+    sun.position.set(6, 10, 4);
     scene.add(sun);
-    // 지형: 낮은 폴리곤(결정적 요철) + 강
+    // 지형: 낮은 폴리곤(결정적 요철) + 강(가운데 한 줄기 — B3)
     const geo = new THREE.PlaneGeometry(26, 26, 24, 24);
     const pos = geo.attributes.position;
     for (let i = 0; i < pos.count; i++) {
       const x = pos.getX(i);
       const y = pos.getY(i);
-      pos.setZ(i, (Math.sin(x * 0.7) + Math.cos(y * 0.9)) * 0.35 + ((Math.abs(x * 13 + y * 7) % 1) - 0.5) * 0.25);
+      const nearRiver = Math.abs(y) < 1.6 ? 0 : 1; // 강가는 평평하게
+      pos.setZ(i, nearRiver * ((Math.sin(x * 0.7) + Math.cos(y * 0.9)) * 0.35 + ((Math.abs(x * 13 + y * 7) % 1) - 0.5) * 0.25));
     }
     geo.computeVertexNormals();
-    const ground = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ color: 0x3a5a3a, flatShading: true }));
+    const ground = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ color: 0x4a6a44, flatShading: true }));
     ground.rotation.x = -Math.PI / 2;
     scene.add(ground);
-    const river = new THREE.Mesh(new THREE.PlaneGeometry(26, 2.4), new THREE.MeshLambertMaterial({ color: 0x2b4e6e }));
+    const river = new THREE.Mesh(new THREE.PlaneGeometry(26, 2.4), new THREE.MeshLambertMaterial({ color: 0x3a6a96 }));
     river.rotation.x = -Math.PI / 2;
     river.position.y = 0.06;
     scene.add(river);
-    // 성(코드 도형 조합) + 깃발/안개
+    // 이름표(B2): 캔버스 텍스처 스프라이트(종목명·현재가) — 시스템 폰트, 외부 자원 0
+    const label = (text) => {
+      const cv = document.createElement('canvas');
+      cv.width = 256;
+      cv.height = 64;
+      const cx = cv.getContext('2d');
+      cx.fillStyle = 'rgba(20,16,10,0.65)';
+      cx.fillRect(0, 0, 256, 64);
+      cx.strokeStyle = '#caa65a';
+      cx.strokeRect(1, 1, 254, 62);
+      cx.fillStyle = '#e8e2d2';
+      cx.font = 'bold 26px sans-serif';
+      cx.textAlign = 'center';
+      cx.fillText(text, 128, 42);
+      const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(cv), transparent: true }));
+      sp.scale.set(2.4, 0.6, 1);
+      return sp;
+    };
+    // 성(B2): 성벽 4변 + 모서리 망루 + 중앙 천수 + 깃발. 관심 성은 안개 '입자'(구 껍데기 대신)
     const castles = mapCastles(DATA.state.open, DATA.state.watch);
+    const priceOf = (sym) => {
+      const o = (DATA.state.open || []).find((p) => p.symbol === sym) || (DATA.state.watch || []).find((p) => p.symbol === sym);
+      return o && o.price != null ? Number(o.price).toLocaleString() : null;
+    };
     const pickables = [];
+    const heldCenters = [];
     for (const c of castles) {
       const grp = new THREE.Group();
-      const body = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.7, 0.9), new THREE.MeshLambertMaterial({ color: c.kind === 'held' ? 0x9a855a : 0x6b7280, flatShading: true }));
+      const wallMat = new THREE.MeshLambertMaterial({ color: c.kind === 'held' ? 0x9a855a : 0x76808c, flatShading: true });
+      // 성벽(둘레 4변)
+      for (const [wx, wz, ww, wd] of [[0, 0.55, 1.3, 0.14], [0, -0.55, 1.3, 0.14], [0.58, 0, 0.14, 1.0], [-0.58, 0, 0.14, 1.0]]) {
+        const wall = new THREE.Mesh(new THREE.BoxGeometry(ww, 0.5, wd), wallMat);
+        wall.position.set(wx, 0.35, wz);
+        grp.add(wall);
+      }
+      // 모서리 망루 4개
+      for (const [tx, tz] of [[0.58, 0.55], [-0.58, 0.55], [0.58, -0.55], [-0.58, -0.55]]) {
+        const tower = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.8, 0.24), wallMat);
+        tower.position.set(tx, 0.5, tz);
+        grp.add(tower);
+        const roof = new THREE.Mesh(new THREE.ConeGeometry(0.2, 0.25, 4), new THREE.MeshLambertMaterial({ color: 0x6a5a3a, flatShading: true }));
+        roof.position.set(tx, 1.0, tz);
+        grp.add(roof);
+      }
+      // 중앙 천수(본채) — 피킹 대상
+      const body = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.9, 0.6), wallMat);
       body.position.y = 0.55;
       grp.add(body);
-      const keep = new THREE.Mesh(new THREE.ConeGeometry(0.42, 0.6, 4), new THREE.MeshLambertMaterial({ color: 0x7a6a45, flatShading: true }));
-      keep.position.y = 1.2;
+      const keep = new THREE.Mesh(new THREE.ConeGeometry(0.5, 0.55, 4), new THREE.MeshLambertMaterial({ color: 0x7a6a45, flatShading: true }));
+      keep.position.y = 1.3;
       grp.add(keep);
       if (c.flag) {
-        const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.8), new THREE.MeshBasicMaterial({ color: 0xcaa65a }));
-        pole.position.y = 1.9;
+        const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.9), new THREE.MeshBasicMaterial({ color: 0xcaa65a }));
+        pole.position.y = 2.0;
         grp.add(pole);
-        const flag = new THREE.Mesh(new THREE.PlaneGeometry(0.4, 0.22), new THREE.MeshBasicMaterial({ color: 0xd6554a, side: THREE.DoubleSide }));
-        flag.position.set(0.22, 2.1, 0);
+        const flag = new THREE.Mesh(new THREE.PlaneGeometry(0.45, 0.25), new THREE.MeshBasicMaterial({ color: 0xd6554a, side: THREE.DoubleSide }));
+        flag.position.set(0.24, 2.2, 0);
         grp.add(flag);
         grp.userData.flag = flag;
       }
-      if (c.fog > 0) {
-        const fog = new THREE.Mesh(new THREE.SphereGeometry(1.1, 8, 6), new THREE.MeshBasicMaterial({ color: 0xcfd6df, transparent: true, opacity: c.fog * 0.55 }));
-        fog.position.y = 0.8;
-        grp.add(fog);
+      if (c.fog > 0 && MOTION === 'full') {
+        // 안개 입자(지령 044 B2 — 구 껍데기 대체): 성 주변 옅은 점 구름
+        const n = 60;
+        const fg = new THREE.BufferGeometry();
+        const arr = new Float32Array(n * 3);
+        for (let i = 0; i < n; i++) {
+          const h = ((i * 2654435761) % 1000) / 1000;
+          const a = h * Math.PI * 2;
+          const rr = 0.7 + h * 0.9;
+          arr[i * 3] = Math.cos(a) * rr;
+          arr[i * 3 + 1] = 0.3 + ((i * 97) % 100) / 100 * 1.2;
+          arr[i * 3 + 2] = Math.sin(a) * rr;
+        }
+        fg.setAttribute('position', new THREE.BufferAttribute(arr, 3));
+        const fogPts = new THREE.Points(fg, new THREE.PointsMaterial({ color: 0xcfd6df, size: 0.16, transparent: true, opacity: Math.min(0.75, c.fog) }));
+        grp.add(fogPts);
       }
+      // 이름표 상시(B2): 종목명 + 현재가
+      const pr = priceOf(c.symbol);
+      const sp = label(pr ? `${c.name} ${pr}` : c.name);
+      sp.position.y = 2.7;
+      grp.add(sp);
       grp.position.set(c.x, 0.1, c.z);
       grp.userData.symbol = c.symbol;
       scene.add(grp);
       pickables.push({ grp, body, symbol: c.symbol });
+      if (c.kind === 'held') heldCenters.push({ x: c.x, z: c.z });
+    }
+    // 길(B3): 중심(본진)에서 각 성으로 — 관심 성 길 밝기는 '상단까지 거리'가 가까울수록 밝게
+    for (const c of castles) {
+      const w = (DATA.state.watch || []).find((x) => x.symbol === c.symbol);
+      const near = w && w.fogNearPct != null ? Math.max(0, 1 - Math.abs(w.fogNearPct) / 12) : (c.kind === 'held' ? 1 : 0.25);
+      const lg = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0, 0.12, 0), new THREE.Vector3(c.x, 0.12, c.z)]);
+      scene.add(new THREE.Line(lg, new THREE.LineBasicMaterial({ color: 0xcaa65a, transparent: true, opacity: 0.15 + near * 0.55 })));
     }
     // 입자: 날씨(비)·바람(동남풍)·승전 불꽃(펄스)
     const mkParticles = (n, color, size) => {
@@ -195,8 +262,12 @@ async function initStage() {
       },
       resume() { requestAnimationFrame(loop); }, // 재토글 복귀(루프는 use3d=false면 스스로 멈춘다)
     };
-    // 카메라: 자동 회전 + 드래그 회전·휠 확대
-    let theta = 0;
+    // 카메라(B4): 처음엔 보유 성이 화면 가운데 오게(보유 평균 방향에서 바라봄),
+    // 자동 회전은 한 바퀴 약 75초(60초 이상), 마우스 조작 시 자동 회전 멈춤(userTheta 고정).
+    const heldAvg = heldCenters.length
+      ? heldCenters.reduce((s, c) => ({ x: s.x + c.x / heldCenters.length, z: s.z + c.z / heldCenters.length }), { x: 0, z: 0 })
+      : null;
+    let theta = heldAvg ? Math.atan2(heldAvg.x, heldAvg.z) : 0;
     let userTheta = null;
     let radius = 12;
     let dragging = false;
@@ -221,9 +292,9 @@ async function initStage() {
         if (el) { el.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'center' }); el.style.outline = '2px solid #caa65a'; setTimeout(() => { el.style.outline = ''; }, 1600); }
       }
     });
-    // 루프: fps 측정(첫 2초 평균 < 20 → 2D 폴백), 백그라운드 정지
-    let frames = 0;
-    const t0 = performance.now();
+    // 루프: fps 측정은 '보이는 동안' 연속 2초만(지령 044 A1 — 백그라운드로 열린 탭이
+    // 저fps로 오판돼 2D로 떨어지던 버그). 숨김이 끼면 측정 리셋(createFpsMeter).
+    const meter = createFpsMeter(2000);
     let fpsChecked = localStorage.getItem(LS_MODE) === '3d'; // 수동 3D 강제면 측정 생략
     function fit() {
       const w = canvas.clientWidth || 800;
@@ -236,20 +307,21 @@ async function initStage() {
     window.addEventListener('resize', fit);
     function loop() {
       if (!use3d) return; // 2D 전환 시 정지
-      if (document.hidden) { requestAnimationFrame(loop); return; } // 백그라운드 정지(렌더 생략)
-      frames++;
       const now = performance.now();
-      if (!fpsChecked && now - t0 > 2000) {
-        fpsChecked = true;
-        const avg = frames / ((now - t0) / 1000);
-        if (!shouldUse3D({ webglOk: true, avgFps: avg, forced: localStorage.getItem(LS_MODE) || '' })) {
-          showBanner('3D 지도 성능 부족', `평균 ${avg.toFixed(0)}fps — 2D로 전환`, 2500);
-          setMode(false);
-          return;
+      if (document.hidden) { meter.tick(now, true); requestAnimationFrame(loop); return; } // 백그라운드: 렌더·측정 보류
+      if (!fpsChecked) {
+        const avg = meter.tick(now, false);
+        if (avg != null) {
+          fpsChecked = true;
+          if (!shouldUse3D({ webglOk: true, avgFps: avg, forced: localStorage.getItem(LS_MODE) || '' })) {
+            showBanner('3D 지도 성능 부족', `평균 ${avg.toFixed(0)}fps — 2D로 전환`, 2500);
+            setMode(false);
+            return;
+          }
         }
       }
       if (MOTION === 'full') {
-        theta += 0.0012;
+        theta += 0.0014; // 자동 회전 — 60fps 기준 한 바퀴 약 75초(지령 044 B4: 60초 이상)
         const th = userTheta != null ? userTheta : theta;
         cam.position.set(Math.sin(th) * radius, 7, Math.cos(th) * radius);
         cam.lookAt(0, 0, 0);

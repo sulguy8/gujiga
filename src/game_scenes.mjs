@@ -48,6 +48,53 @@ export function motionLevel(prefersReduced) {
   return prefersReduced ? 'minimal' : 'full';
 }
 
+// 책사 원탁 좌석 배치(지령 044 A3) — 13인 각도 균등 + 겹침 없는 반지름 자동 산출.
+// 좌석은 세로로 긴 '사각형'(이름표+배지)이라 중심 거리 공식만으론 부족 — 실제 사각형
+// 교차(dx<W && dy<H)가 전 쌍에서 0이 될 때까지 반지름을 1px씩 올려 찾는다(결정적).
+export function seatPositions(count, radius) {
+  const out = [];
+  for (let i = 0; i < count; i++) {
+    const a = (2 * Math.PI / count) * i - Math.PI / 2;
+    out.push({ angleDeg: Math.round(((360 / count) * i - 90) * 10) / 10, x: Math.cos(a) * radius, y: Math.sin(a) * radius });
+  }
+  return out;
+}
+export function seatsOverlap(positions, seatW, seatH) {
+  for (let i = 0; i < positions.length; i++) {
+    for (let j = i + 1; j < positions.length; j++) {
+      const dx = Math.abs(positions[i].x - positions[j].x);
+      const dy = Math.abs(positions[i].y - positions[j].y);
+      if (dx < seatW && dy < seatH) return true;
+    }
+  }
+  return false;
+}
+export function seatRadius(count, seatW, seatH, minR) {
+  if (!count || count < 2) return minR || 0;
+  for (let r = Math.max(minR || 0, 100); r <= 400; r++) {
+    if (!seatsOverlap(seatPositions(count, r), seatW, seatH)) return r;
+  }
+  return 400; // 상한(비정상 입력 방어)
+}
+
+// fps 측정기(지령 044 A1): '보이는 동안'만 센다 — 백그라운드로 열린 탭이 저fps로
+// 오판돼 2D로 떨어지는 버그의 수술점. 숨김 구간이 끼면 측정을 리셋하고,
+// 보이기 시작한 뒤 windowMs(기본 2000ms) 연속 관측이 차야 결과를 낸다.
+export function createFpsMeter(windowMs) {
+  const win = windowMs || 2000;
+  let start = null;
+  let frames = 0;
+  return {
+    tick(now, hidden) {
+      if (hidden) { start = null; frames = 0; return null; } // 숨김 — 측정 보류·리셋
+      if (start == null) { start = now; frames = 0; }
+      frames++;
+      if (now - start >= win) return frames / ((now - start) / 1000);
+      return null; // 아직 측정 중
+    },
+  };
+}
+
 // 성 데이터 → 3D 배치(결정적 — 심볼 해시로 좌표 고정, 재방문에도 같은 자리).
 // kind: held(보유 — 깃발 꽂힌 성) / watch(관심 — 안개 성). fog: 0~1(안개 농도).
 export function mapCastles(open, watch) {
