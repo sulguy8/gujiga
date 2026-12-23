@@ -363,6 +363,10 @@ a{color:var(--gold)}
 .banner-card{background:rgba(20,16,10,0.88);border:2px solid var(--gold);border-radius:10px;padding:14px 26px;color:var(--ink);font-size:20px;letter-spacing:3px;box-shadow:0 0 30px rgba(202,166,90,0.35);animation:bannerIn .5s ease-out}
 .banner-sub{font-size:13px;color:var(--dim);letter-spacing:1px;margin-top:6px}
 @keyframes bannerIn{from{opacity:0;transform:scale(.8)}to{opacity:1;transform:scale(1)}}
+.card.alert-wall{animation:wallPulse 1.2s ease-in-out infinite;border-color:#8a3a33}
+@keyframes wallPulse{0%,100%{box-shadow:0 0 0 rgba(214,85,74,0)}50%{box-shadow:0 0 14px rgba(214,85,74,.8)}}
+.card.alert-flag{border-color:var(--gold);box-shadow:0 0 12px rgba(202,166,90,.5)}
+.card.fog-lifting .fog{transition:opacity 6s ease-out;opacity:0.05 !important}
 @media (prefers-reduced-motion: reduce){.windy .lantern{animation:none}.banner-card{animation:none}}
 .sky-inner{position:relative;z-index:2;display:flex;align-items:center;justify-content:space-between;height:100%;padding:0 32px}
 h1{font-size:26px;letter-spacing:4px;color:var(--gold)}
@@ -435,6 +439,10 @@ footer{color:var(--dim);font-size:12px;padding:8px 18px 16px}
     <h2 style="margin-top:14px">병력</h2>${troopsHtml}</section>
   <section class="panel col3"><h2>척후 소식</h2><ul class="scroll-list">${scoutHtml}</ul>
     <h2 style="margin-top:14px">전투 연대기</h2><ul class="chron">${chronHtml}</ul>
+    <h2 style="margin-top:14px">큰 사건 기록</h2><ul class="scroll-list">${(gameData.events || []).slice(-8).reverse().map((e) => {
+      const KO_EV = { enter: '입성', victory: '승전', retreat: '회군', levelup: '괄목상대' };
+      return `<li><span class="d">${esc(e.date || '')}</span> ${esc(KO_EV[e.type] || e.type)} ${esc(e.name || e.advisor || '')} <span class="replay" data-replay="${esc(e.id)}" role="link" tabindex="0">[다시 보기]</span></li>`;
+    }).join('') || '<li class="dim">기록 없음</li>'}</ul>
     <h2 style="margin-top:14px">위·촉·오 (모의 세력전)</h2>${nationsHtml}</section>
 </main>
 <footer>숫자는 장부·스냅샷 그대로(새 판단 없음) · 자동 새로고침 ${refreshSec}초 · <a href="/">군영 현황판으로</a> · three.js 0.160.0(로컬 vendoring, MIT)</footer>

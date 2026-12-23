@@ -36,13 +36,26 @@ const SCENE_TEXT = {
   levelup: (e) => [`괄목상대 — ${e.advisor}`, e.detail || ''],
   southeast_wind: () => ['동남풍이 분다', '등불 4개 이상 — 배가 출항한다'],
   market_open: () => ['개장', '북이 울리고 성문이 열린다'],
+  wall_alert: (e) => ['성벽 경보', `${e.symbol} — 성벽까지 2% 이내, 성벽에 금이 간다`],
+  flag_near: (e) => ['깃발이 가깝다', `${e.symbol} — 깃발까지 2% 이내, 깃발이 금빛으로 펄럭인다`],
+  scout_arrive: () => ['척후 도착', '말 탄 척후가 두루마리를 떨궜다 — 척후 소식 참조'],
+  council: () => ['책사 회의', '오늘 표결이 끝났다 — 원탁의 말풍선 참조'],
 };
 function showBanner(title, sub, ms) {
   const host = document.getElementById('banner');
   if (!host) return;
-  host.innerHTML = `<div class="banner-card">${title}<div class="banner-sub">${sub || ''}</div></div>`;
+  // textContent 조립(군사 지적 043: 장부 문자열(교훈 문장 등)이 innerHTML로 가면 저장형 XSS 싱크)
+  host.textContent = '';
+  const card = document.createElement('div');
+  card.className = 'banner-card';
+  card.textContent = title;
+  const subEl = document.createElement('div');
+  subEl.className = 'banner-sub';
+  subEl.textContent = sub || '';
+  card.appendChild(subEl);
+  host.appendChild(card);
   clearTimeout(showBanner.t);
-  showBanner.t = setTimeout(() => { host.innerHTML = ''; }, ms || 3200);
+  showBanner.t = setTimeout(() => { host.textContent = ''; }, ms || 3200);
 }
 
 // ---- 큰 사건 재생 큐(한 번만 — 지령 원칙 5) ----
@@ -82,6 +95,7 @@ function setMode(on) {
   const t = document.getElementById('toggle-3d');
   if (t) t.textContent = on ? '[3D 지도 — 2D로]' : '[2D — 3D 지도로]';
   if (on && !stage) initStage();
+  else if (on && stage && stage.resume) stage.resume(); // 2D→3D 재토글 시 루프 재가동(군사 지적 043)
 }
 const t3 = document.getElementById('toggle-3d');
 if (t3) t3.addEventListener('click', () => { const next = !use3d; localStorage.setItem(LS_MODE, next ? '3d' : '2d'); setMode(next); });
@@ -179,6 +193,7 @@ async function initStage() {
         scene.add(pulsePts);
         pulseUntil = performance.now() + 2500;
       },
+      resume() { requestAnimationFrame(loop); }, // 재토글 복귀(루프는 use3d=false면 스스로 멈춘다)
     };
     // 카메라: 자동 회전 + 드래그 회전·휠 확대
     let theta = 0;
@@ -269,15 +284,28 @@ const savedMode = localStorage.getItem(LS_MODE) || '';
 setMode(shouldUse3D({ webglOk: webglOk(), avgFps: null, forced: savedMode }));
 if (ts && soundOn) ts.textContent = '[소리: 켜짐]';
 
-// 상시 장면(상태 기반): 동남풍·개장은 배너로 1회 안내(once 아님 — 로드마다, 단 reduced면 생략)
+// 상시 장면(상태 기반 — 로드마다, reduced면 생략): 배너 순차(최대 3개, 3초 간격) +
+// 성벽 경보/깃발 근접은 해당 성 카드 하이라이트(지령 장면 4·5 — 군사 지적 043 반영)
+function highlightCard(symbol, cls) {
+  const el = [...document.querySelectorAll('.card')].find((x) => x.textContent.includes(symbol));
+  if (el) el.classList.add(cls);
+}
 if (MOTION === 'full') {
   const nowK = new Date(Date.now() + 9 * 3600e3);
   const ambient = ambientScenes(DATA.state, nowK.getUTCHours() * 60 + nowK.getUTCMinutes());
-  const first = ambient.find((a) => ['southeast_wind', 'market_open'].includes(a.type));
-  if (first && !queue.length) {
-    const txt = SCENE_TEXT[first.type]();
-    setTimeout(() => showBanner(txt[0], txt[1], 2600), 800);
+  for (const a of ambient) {
+    if (a.type === 'wall_alert') highlightCard(a.symbol, 'alert-wall');
+    if (a.type === 'flag_near') highlightCard(a.symbol, 'alert-flag');
+    if (a.type === 'fog_lift') highlightCard(a.symbol, 'fog-lifting'); // 장면 10: 안개 서서히 걷힘
   }
+  const bannerable = ambient.filter((a) => SCENE_TEXT[a.type]).slice(0, 3);
+  bannerable.forEach((a, i) => {
+    setTimeout(() => {
+      if (queue.length) return; // 큰 사건 재생이 우선
+      const txt = SCENE_TEXT[a.type](a);
+      showBanner(txt[0], txt[1], 2600);
+    }, 800 + i * 3200);
+  });
 }
 // 큰 사건 재생 시작(페이지 안정 후)
 setTimeout(drainQueue, 1200);
