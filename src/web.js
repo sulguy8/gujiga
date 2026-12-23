@@ -963,6 +963,23 @@ function start(opts) {
       res.end(html);
       return;
     }
+    // 게임 클라이언트 정적 파일(지령 043) — 고정 경로 3개만(화이트리스트), 전부 로컬 저장소 파일
+    const GAME_STATIC = {
+      '/game/app.js': path.join(__dirname, 'game_app.mjs'),
+      '/game/scenes.js': path.join(__dirname, 'game_scenes.mjs'),
+      '/game/vendor/three.module.min.js': path.join(__dirname, '..', 'vendor', 'three', 'three.module.min.js'),
+    };
+    if (GAME_STATIC[url]) {
+      try {
+        const body = fs.readFileSync(GAME_STATIC[url]);
+        res.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8', 'X-Content-Type-Options': 'nosniff' });
+        res.end(body);
+      } catch (e) {
+        res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+        res.end('404');
+      }
+      return;
+    }
     if (url === '/game/asset') { // assets/game 그림(화이트리스트 파일명만)
       try {
         webGame.serveAsset(new URL(req.url, 'http://x').searchParams, res);

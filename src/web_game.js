@@ -154,6 +154,16 @@ function stars(rate) {
 // query(선택): { all: '1' } — 접힌 관심 성 펼침(GET 쿼리, 보기 전용)
 function renderGame(opts, query) {
   const g = gather(opts || {});
+  const kstDate = kstParts((opts && opts.now) ? new Date(opts.now) : new Date()).date;
+  // 애니메이션 데이터(지령 043): 기록된 사건 + 상시 상태 — 클라이언트는 이 JSON만 본다
+  let gameData = { events: [], state: {}, assets: {} };
+  try {
+    gameData = {
+      events: gatherEvents(g, opts || {}),
+      state: gatherSceneState(g, opts || {}, kstDate),
+      assets: {}, // 성·책사 그림 유무는 assetOrSvg가 HTML에 이미 반영 — 3D는 단색 도형
+    };
+  } catch (e) { /* 사건 수집 실패 — 애니 없이 화면 유지 */ }
   const now = (opts && opts.now) ? new Date(opts.now) : new Date();
   const { date, minutes } = kstParts(now);
   const inMarket = minutes >= 8 * 60 + 30 && minutes <= 15 * 60 + 40;
@@ -311,11 +321,12 @@ function renderGame(opts, query) {
     return `<li><span class="d">${esc(r.date || '')}</span> ${esc(name)} ${esc(condKo[r.condition] || r.condition || '')}${r.price != null ? ` @ ${won(r.price)}` : ''}</li>`;
   }).join('') || '<li class="dim">최근 척후 보고 없음</li>';
 
-  // --- 전투 연대기 ---
+  // --- 전투 연대기(다시 보기: 클라이언트 재생만 — 서버 쓰기 0, button 태그 금지 유지) ---
   const chronHtml = (g.chronicle || []).map((t) => {
     const name = symbols.nameOf(t.symbol, opts) || t.symbol;
-    const win = typeof t.pnl === 'number' && t.pnl >= 0;
-    return `<li class="${win ? 'gain' : 'loss'}"><span class="d">${esc(t.trade_date || t.date || '')}</span> ${esc(name)} ${win ? '승전' : '회군'} ${typeof t.pnl === 'number' ? (t.pnl >= 0 ? '+' : '') + won(t.pnl) + '원' : ''}</li>`;
+    const win = typeof t.pnl === 'number' && t.pnl > 0;
+    const evId = `${win ? 'victory' : 'retreat'}:${t.close_key || t.id}`;
+    return `<li class="${win ? 'gain' : 'loss'}"><span class="d">${esc(t.trade_date || t.date || '')}</span> ${esc(name)} ${win ? '승전' : '회군'} ${typeof t.pnl === 'number' ? (t.pnl >= 0 ? '+' : '') + won(t.pnl) + '원' : ''} <span class="replay" data-replay="${esc(evId)}" role="link" tabindex="0">[다시 보기]</span></li>`;
   }).join('') || '<li class="dim">기록 없음</li>';
 
   // --- 삼국 깃발 ---
@@ -340,7 +351,23 @@ a{color:var(--gold)}
 .sky-cloud{background:linear-gradient(#2b3545,#3a4455)}
 .sky-rain{background:linear-gradient(#1b2330,#232c3a)}
 .sky-none{background:#20283a}
+.sky{height:340px}
 #fx{position:absolute;inset:0;width:100%;height:100%}
+#stage3d{position:absolute;inset:0;width:100%;height:100%;display:none}
+.mode-3d #stage3d{display:block}
+.mode-3d #fx{display:none}
+.hud{margin-top:6px;font-size:12px}
+.toggle,.replay{color:var(--gold);cursor:pointer;user-select:none}
+.replay{font-size:11px;margin-left:6px}
+#banner{position:absolute;left:50%;top:40%;transform:translateX(-50%);z-index:5;pointer-events:none;text-align:center}
+.banner-card{background:rgba(20,16,10,0.88);border:2px solid var(--gold);border-radius:10px;padding:14px 26px;color:var(--ink);font-size:20px;letter-spacing:3px;box-shadow:0 0 30px rgba(202,166,90,0.35);animation:bannerIn .5s ease-out}
+.banner-sub{font-size:13px;color:var(--dim);letter-spacing:1px;margin-top:6px}
+@keyframes bannerIn{from{opacity:0;transform:scale(.8)}to{opacity:1;transform:scale(1)}}
+.card.alert-wall{animation:wallPulse 1.2s ease-in-out infinite;border-color:#8a3a33}
+@keyframes wallPulse{0%,100%{box-shadow:0 0 0 rgba(214,85,74,0)}50%{box-shadow:0 0 14px rgba(214,85,74,.8)}}
+.card.alert-flag{border-color:var(--gold);box-shadow:0 0 12px rgba(202,166,90,.5)}
+.card.fog-lifting .fog{transition:opacity 6s ease-out;opacity:0.05 !important}
+@media (prefers-reduced-motion: reduce){.windy .lantern{animation:none}.banner-card{animation:none}}
 .sky-inner{position:relative;z-index:2;display:flex;align-items:center;justify-content:space-between;height:100%;padding:0 32px}
 h1{font-size:26px;letter-spacing:4px;color:var(--gold)}
 .sub-h{color:var(--dim);font-size:13px;margin-top:6px}
@@ -395,12 +422,14 @@ ul.scroll-list li,ul.chron li{font-size:13px;padding:5px 2px;border-bottom:1px d
 footer{color:var(--dim);font-size:12px;padding:8px 18px 16px}
 @media (max-width:1500px){main{grid-template-columns:1.6fr 1.3fr}.col3{grid-column:span 2}}
 </style></head><body>
-<div class="sky ${skyClass}"><canvas id="fx"></canvas>
+<div class="sky ${skyClass}" id="sky"><canvas id="fx"></canvas><canvas id="stage3d"></canvas>
   <div class="sky-inner">
     <div><h1>적벽 군영</h1><div class="sub-h">${esc(date)} · 천시 ${esc(weatherLabel)} · 재진입 ${snap ? `${onN}/6(${esc(STAGE_KO[snap.stage] || snap.stage || '')})` : '정보 없음'} · gujiga 판정 · 보기 전용(주문 없음)</div>
-    ${windy ? '<div class="wind-note">동남풍이 분다 - 등불 4개 이상</div>' : ''}</div>
+    ${windy ? '<div class="wind-note">동남풍이 분다 - 등불 4개 이상</div>' : ''}
+    <div class="hud"><span class="toggle" id="toggle-3d" role="link" tabindex="0">[3D/2D]</span> <span class="toggle" id="toggle-sound" role="link" tabindex="0">[소리: 꺼짐]</span></div></div>
     <div><div class="lanterns">${lanterns}</div></div>
   </div>
+  <div id="banner"></div>
 </div>
 <main>
   <section class="panel"><h2>출병 중인 성</h2>${posCards}
@@ -410,9 +439,15 @@ footer{color:var(--dim);font-size:12px;padding:8px 18px 16px}
     <h2 style="margin-top:14px">병력</h2>${troopsHtml}</section>
   <section class="panel col3"><h2>척후 소식</h2><ul class="scroll-list">${scoutHtml}</ul>
     <h2 style="margin-top:14px">전투 연대기</h2><ul class="chron">${chronHtml}</ul>
+    <h2 style="margin-top:14px">큰 사건 기록</h2><ul class="scroll-list">${(gameData.events || []).slice(-8).reverse().map((e) => {
+      const KO_EV = { enter: '입성', victory: '승전', retreat: '회군', levelup: '괄목상대' };
+      return `<li><span class="d">${esc(e.date || '')}</span> ${esc(KO_EV[e.type] || e.type)} ${esc(e.name || e.advisor || '')} <span class="replay" data-replay="${esc(e.id)}" role="link" tabindex="0">[다시 보기]</span></li>`;
+    }).join('') || '<li class="dim">기록 없음</li>'}</ul>
     <h2 style="margin-top:14px">위·촉·오 (모의 세력전)</h2>${nationsHtml}</section>
 </main>
-<footer>숫자는 장부·스냅샷 그대로(새 판단 없음) · 자동 새로고침 ${refreshSec}초 · <a href="/">군영 현황판으로</a></footer>
+<footer>숫자는 장부·스냅샷 그대로(새 판단 없음) · 자동 새로고침 ${refreshSec}초 · <a href="/">군영 현황판으로</a> · three.js 0.160.0(로컬 vendoring, MIT)</footer>
+<script>window.GAME_DATA = ${JSON.stringify(gameData).replace(/</g, '\\u003c')};</script>
+<script type="module" src="/game/app.js"></script>
 <script>
 (function(){
   var c=document.getElementById('fx');if(!c)return;var x=c.getContext('2d');
@@ -435,6 +470,99 @@ footer{color:var(--dim);font-size:12px;padding:8px 18px 16px}
 })();
 </script>
 </body></html>`;
+}
+
+// ---- 애니메이션 사건·상태(지령 043) — 전부 장부에 '기록된 사건'만(새 지표·판단 0) ----
+// 큰 사건(한 번만 재생 — seen은 브라우저 localStorage, 서버 쓰기 없음): 입성·승전·회군·레벨업.
+// id는 장부 키(주문번호·close_key·날짜)로 고정 — 재방문에도 같은 id.
+function gatherEvents(g, opts) {
+  const dataDir = paths.resolveDataDir(opts);
+  const events = [];
+  const nameOf = (sym) => symbols.nameOf(sym, opts) || sym;
+  // 1 입성: 실전 매수 체결(order_log filled — 같은 주문 중복 행은 1건).
+  // id에 날짜 포함: KIS 주문번호는 '일 단위 채번'이라 다른 날 같은 번호가 가능(037 dedupe와 같은 논점)
+  // — 번호만 쓰면 새 입성이 '본 사건'으로 오인돼 재생이 삼켜진다.
+  const seenOd = new Set();
+  for (const r of readLedger(dataDir, 'order_log')) {
+    if (r.account_type !== 'real' || r.side !== 'buy' || !['filled', 'partial'].includes(r.status)) continue;
+    const day = String(r.created_at || '').slice(0, 10);
+    const key = `${day}|${r.broker_order_no}`;
+    if (!r.broker_order_no || seenOd.has(key)) continue;
+    seenOd.add(key);
+    events.push({ id: `enter:${day}:${r.broker_order_no}`, type: 'enter', date: day, symbol: r.symbol, name: nameOf(r.symbol), qty: r.qty, price: r.price });
+  }
+  // 2 승전 / 3 회군: trade_result(이익=승전, 손실·0=회군)
+  for (const t of readLedger(dataDir, 'trade_result')) {
+    const key = t.close_key || t.id;
+    const base = { date: t.trade_date || t.date, symbol: t.symbol, name: nameOf(t.symbol), pnl: t.pnl, account: t.account_type };
+    if (typeof t.pnl === 'number' && t.pnl > 0) events.push(Object.assign({ id: `victory:${key}`, type: 'victory' }, base));
+    else events.push(Object.assign({ id: `retreat:${key}`, type: 'retreat' }, base));
+  }
+  // 9 레벨업: 관직 승격(ranks history) 또는 교훈 '반영'(지령 041 장부)
+  for (const [adv, r] of Object.entries(g.ranks || {})) {
+    for (const h of r.history || []) {
+      if (h.to && h.from && h.reason && /승진/.test(h.reason)) {
+        events.push({ id: `levelup:${adv}:${h.at}`, type: 'levelup', date: String(h.at).slice(0, 10), advisor: adv, detail: h.reason });
+      }
+    }
+  }
+  try {
+    const growthMod = require('./advisor_growth');
+    for (const l of growthMod.readLessons(opts).items) {
+      if (l.status === 'applied') events.push({ id: `levelup:lesson:${l.id}`, type: 'levelup', date: String(l.updated_at || '').slice(0, 10), advisor: l.advisor, detail: `교훈 반영: ${l.text}` });
+    }
+  } catch (e) { /* 성장 장부 없음 — 생략 */ }
+  events.sort((a, b) => String(a.date).localeCompare(String(b.date)));
+  return events;
+}
+
+function readLedger(dataDir, name) {
+  return readLedgerCached(dataDir, name);
+}
+function readLedgerCached(dataDir, name) {
+  const d = paths.ledgerDir(dataDir, name);
+  if (!fs.existsSync(d)) return [];
+  const out = [];
+  for (const f of fs.readdirSync(d).sort()) {
+    if (!f.endsWith('.jsonl')) continue;
+    for (const line of fs.readFileSync(path.join(d, f), 'utf8').split('\n')) {
+      if (line.trim()) out.push(JSON.parse(line));
+    }
+  }
+  return out;
+}
+
+// 상시 장면 상태(서버 계산 — 장부 값 그대로): 성벽/깃발 근접 %, 안개 근접, 동남풍, 척후·회의 여부
+function gatherSceneState(g, opts, date) {
+  const quotes = (g.quotes && g.quotes.quotes) || {};
+  const open = (g.positions || []).map((p) => {
+    const price = quotes[p.symbol] != null ? quotes[p.symbol] : null;
+    return {
+      symbol: p.symbol, name: symbols.nameOf(p.symbol, opts) || p.name || p.symbol,
+      price, stop: p.stop_price != null ? p.stop_price : null, target: p.target_price != null ? p.target_price : null,
+      wallNearPct: price != null && p.stop_price ? Math.round(((price / p.stop_price) - 1) * 1000) / 10 : null,
+      flagNearPct: price != null && p.target_price ? Math.round(((p.target_price / price) - 1) * 1000) / 10 : null,
+    };
+  });
+  const openSyms = new Set(open.map((p) => p.symbol));
+  const watch = (g.watchlist || []).filter((w) => w.symbol && w.status !== 'archived' && !openSyms.has(w.symbol)).map((w) => {
+    const price = quotes[w.symbol] != null ? quotes[w.symbol] : null;
+    return {
+      symbol: w.symbol, name: symbols.nameOf(w.symbol, opts) || w.name || w.symbol,
+      fogNearPct: price != null && w.entry_high != null ? Math.round(((price / w.entry_high) - 1) * 1000) / 10 : null,
+    };
+  });
+  const signals = (g.snapshot && g.snapshot.signals) || [];
+  const onN = signals.filter((s) => s.on).length;
+  const verdicts = g.verdicts || [];
+  return {
+    weather: (g.snapshot && g.snapshot.weather) || null,
+    signalsOn: onN, windy: onN >= 4,
+    open, watch,
+    scoutNew: (g.scout || []).some((r) => r.date === date),
+    councilToday: verdicts.length > 0 && verdicts[0].date === date,
+    tradingDay: true, // 평일 여부는 서버 날짜 기준 근사 — 개장 장면은 클라 시각 09:00~09:05 조건이 주
+  };
 }
 
 // assets/game 정적 서빙(화이트리스트 이름만 — 경로 조작 차단, 없으면 404)

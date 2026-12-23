@@ -95,13 +95,18 @@ test('지령 042: 승인 카드 목록 — 표 형식·승인 명령·승인 실
     const r = run(dir, out, ['2026-11-24', '2026-12-23']);
     assert.equal(r.status, 0, r.stderr);
     const md = fs.readFileSync(path.join(out, '승인카드-목록.md'), 'utf8');
-    // .octet 존재 환경(개발 PC)이면 표+명령, 없으면 안내문 — 둘 다 허용하되 형식 검증
+    // .octet 존재 환경(개발 PC)이면 표(+대기 있으면 명령), 없으면 안내문 — 전부 허용하되 형식 검증.
+    // 대기 0건도 정상 상태다(군주가 일괄 승인한 뒤 — 12/23 실제 발생).
     if (md.includes('OCTET 문서 폴더 없음')) {
       assert.match(md, /읽을 수 없음/);
     } else {
       assert.match(md, /\| 카드 \| 상태 \|/);
-      assert.match(md, /`octet approve /, '복사용 명령');
       assert.match(md, /승인 실행은 군주만/);
+      if (md.includes('대기 카드 없음')) {
+        assert.match(md, /합계: 0건/);
+      } else {
+        assert.match(md, /`octet approve /, '복사용 명령');
+      }
     }
     // 승인 자체는 하지 않는다 — 스크립트 소스에 approve 실행 호출 0(표면)
     const src = fs.readFileSync(path.join(__dirname, '..', 'bin', 'quarter-report.js'), 'utf8');
