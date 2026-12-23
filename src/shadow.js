@@ -45,6 +45,7 @@ const backup = require('./backup');
 const nation = require('./nation');
 const councilMod = require('./council');
 const councilScore = require('./council_score');
+const advisorGrowth = require('./advisor_growth'); // 책사 성장(지령 041 — 기록·표시만)
 
 const JOBS = [
   { name: 'snapshot_0830', time: '08:30', catchup: true },
@@ -1060,7 +1061,9 @@ async function runOnce(opts) {
       if (dartSyms.size > 0) await dart.collectDaily([...dartSyms], opts);
     } catch (e) { /* 수집 실패 — 기존 수집분 보존, 군의 진행 */ }
     const councilAgendas = await buildCouncilAgendas(date, opts);
-    const c = await gunshi.morningCouncil(Object.assign({}, opts, { councilAgendas }));
+    // 책사 성장(지령 041): 과거분 1회 소급(멱등) + 주 첫 거래일엔 counsel 편승 분류 요청
+    try { advisorGrowth.ensureBackfill(opts); } catch (e) { /* 성장 기록 실패는 군의를 막지 않는다 */ }
+    const c = await gunshi.morningCouncil(Object.assign({}, opts, { councilAgendas, growthWeekly: isFirstTradingDayOfWeek(date, opts) }));
     const sox = c.collected.judgeInputs.us_summary && c.collected.judgeInputs.us_summary.sox;
     updateSoxWindow(sox, date, opts);
     // 지각 실행 표시(지령 026 C2): PC 늦게 켬 등으로 08:31 회차를 따라잡아 실행한 경우
@@ -1121,6 +1124,16 @@ async function runOnce(opts) {
     if (w.warn) {
       await send(opts, { kind: 'benchmark_warn', title: '기준선 경고', body: '4주 연속 초과수익 마이너스 — 지수 보유보다 못함' });
     }
+    // 책사 성장 주간 대조(지령 041 C): Aside 일지 '주간 기록'과 원인 분류 일치율(읽기만)
+    try {
+      const gc = advisorGrowth.weeklyCompare(date, opts);
+      if (gc.compared) {
+        await send(opts, {
+          kind: 'growth_compare', title: '[정보] 책사 성장 주간 대조',
+          body: `원인 분류 일치 ${gc.matched}/${gc.total}${gc.mismatches.length ? ` · 불일치 ${gc.mismatches.length}건(장부 목록)` : ''}`,
+        });
+      }
+    } catch (e) { /* 대조 실패는 주간 흐름을 막지 않는다 */ }
     logJob('run', 'weekly_monday', date, opts, w.skipped ? { skipped: 'no_data' } : { excess_pp: w.excess });
     ran.push('weekly_monday');
   }
@@ -1151,8 +1164,15 @@ async function runOnce(opts) {
       try {
         todayBar = await opts.providers.closes('069500', date);
       } catch (e) { /* 결측 기록 */ }
+      // 책사 성장(지령 041): 채점 직후 케이스 수집(틀린 의견+소수 적중, 재료는 기계 분류)
+      // + 시험 중 교훈의 병기 자리 추적(승인 0건이면 아무 일 없음)
+      let growthAdded = 0;
+      try {
+        growthAdded = advisorGrowth.collectCases(opts).added;
+        advisorGrowth.trackTrial(opts);
+      } catch (e) { /* 성장 기록 실패는 채점을 막지 않는다 */ }
       logJob('run', 'council_score_1545', date, opts, {
-        scored: s.scored, warn: dw.warn === true,
+        scored: s.scored, warn: dw.warn === true, growth_cases: growthAdded,
         today_bar_present: !!todayBar, today_bar_source: todayBar ? todayBar.source : null,
       });
       ran.push('council_score_1545');

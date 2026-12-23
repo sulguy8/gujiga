@@ -104,6 +104,11 @@ function gather(opts) {
   });
   safe('scout', () => readLedger(dataDir, 'scout_log').filter((r) => r.type === 'report').slice(-5).reverse());
   safe('chronicle', () => readLedger(dataDir, 'trade_result').slice(-8).reverse());
+  safe('growth', () => {
+    // 책사 성장(지령 041 D) — 모듈은 기록·집계 전용(판단·주문 경로 없음, 읽기 호출만)
+    const growth = require('./advisor_growth');
+    return growth.summary(opts);
+  });
   safe('nations', () => {
     // 모의 세력전 순위 — nation 모듈은 집계(읽기 전용 재계산)만 쓴다(주문 경로 없음)
     const nation = require('./nation');
@@ -258,19 +263,43 @@ function renderGame(opts, query) {
   const advisorsAll = [...new Set([...FULL_13, ...Object.keys(ranks), ...verdicts.map((v) => v.advisor)])]
     .filter((a) => a !== '제갈량');
   const synth = verdicts.find((v) => v.advisor === '제갈량');
+  const gro = (g.growth && g.growth.byAdvisor) || {};
+  const lessonsAll = (g.growth && g.growth.lessons) || [];
+  const lessonsOf = (a) => lessonsAll.filter((l) => l.advisor === a && l.status !== 'discarded');
   const seats = advisorsAll.map((a, i) => {
     const v = verdicts.find((x) => x.advisor === a);
     const r = ranks[a] || {};
     const st = v ? v.stance : null;
     const cls = STANCE_CLASS[st] || 'st-none';
     const angle = (360 / Math.max(advisorsAll.length, 1)) * i - 90;
+    // 성장 표시(지령 041 D): 경험치(채점 수)·교훈 수, 심사 대기 교훈은 표식
+    const exp = typeof r.total_judged === 'number' ? r.total_judged : 0;
+    const les = lessonsOf(a);
+    const reviewWait = les.some((l) => l.status === 'review_wait');
     return `<div class="seat" style="--a:${angle}deg" title="${esc(a)}${v ? ' — ' + esc(v.stance) + (v.rationale ? ': ' + esc(String(v.rationale).slice(0, 80)) : '') : ''}">
       ${assetOrSvg(`advisor_${a}.png`, SVG.advisor, 'adv-img', a)}
-      <div class="adv-name">${esc(a)}</div>
+      <div class="adv-name">${esc(a)}${reviewWait ? '<span class="dot-review" title="심사 대기 교훈 있음"></span>' : ''}</div>
       <div class="adv-stars" title="최근 10건 적중률 기반">${stars(r.recent10_hit_rate != null ? r.recent10_hit_rate : r.hit_rate)}</div>
+      <div class="adv-exp" title="경험치(채점 수) · 적중률 · 교훈 수">경험 ${exp}${r.hit_rate != null ? ` · ${num(r.hit_rate, 0)}%` : ''}${les.length ? ` · 교훈 ${les.length}` : ''}</div>
       ${st ? `<div class="bubble ${cls}">${esc(st)}</div>` : '<div class="bubble st-none">-</div>'}
     </div>`;
   }).join('');
+
+  // 책사 성장 펼침 목록(지령 041 D — 읽기 전용, <details>라 스크립트·입력 요소 0)
+  const KO_STATUS = { candidate: '후보', review_wait: '심사 대기', trial: '시험 중', applied: '반영', discarded: '폐기' };
+  const growthHtml = advisorsAll.map((a) => {
+    const les = lessonsOf(a);
+    const info = gro[a];
+    if (!les.length && (!info || info.cases === 0)) return '';
+    const lessonRows = les.map((l) =>
+      `<li><span class="badge badge-${l.status === 'review_wait' ? 'warn' : l.status === 'trial' ? 'draft' : 'arch'}">${KO_STATUS[l.status] || l.status}</span> ${esc(l.text)} <span class="dim">(반복 ${l.count})</span></li>`).join('');
+    const missRows = ((info && info.recentMiss) || []).map((m) =>
+      `<li class="dim">${esc(m.date)} ${esc(m.ticker || '시장')} ${esc(m.stance)} → ${m.rel_return != null ? (m.rel_return >= 0 ? '+' : '') + m.rel_return + '%p' : '?'} · 원인 ${esc(m.cause)}</li>`).join('');
+    return `<details class="growth-adv"><summary>${esc(a)} — 사례 ${info ? info.cases : 0}건(재료 ${info ? info['재료'] : 0} · 해석 ${info ? info['해석'] : 0} · 운 ${info ? info['운'] : 0} · 미분류 ${info ? info['미분류'] : 0}) · 교훈 ${les.length}</summary>
+      ${lessonRows ? `<div class="row">교훈 장부</div><ul class="scroll-list">${lessonRows}</ul>` : ''}
+      ${missRows ? `<div class="row">최근 오판 3건</div><ul class="scroll-list">${missRows}</ul>` : ''}
+    </details>`;
+  }).join('') || '<div class="empty">성장 기록 없음(채점 적립 후 생성)</div>';
   const councilHtml = (verdicts.length || Object.keys(ranks).length)
     ? `<div class="table-round">${seats}<div class="table-center">${assetOrSvg('advisor_제갈량.png', SVG.advisor, 'adv-img', '제갈량')}<div class="adv-name">제갈량</div>${vDate ? esc(vDate) + ' 표결' : '표결 없음'}${synth ? `<br><b>종합: ${esc(synth.stance)}</b>` : ''}</div></div>`
     : '<div class="empty">책사단 기록 없음</div>';
@@ -352,6 +381,10 @@ main{display:grid;grid-template-columns:2fr 1.4fr 1.2fr;gap:14px;padding:14px 18
 .adv-svg,.adv-img{width:34px;height:34px;border-radius:50%}
 .adv-name{font-size:11px}
 .adv-stars{font-size:9px;color:var(--gold)}
+.adv-exp{font-size:8px;color:var(--dim)}
+.dot-review{display:inline-block;width:6px;height:6px;border-radius:50%;background:#e8a33d;margin-left:3px;vertical-align:middle}
+details.growth-adv{border:1px solid var(--line);border-radius:8px;margin-bottom:6px;padding:6px 10px;background:#19212d}
+details.growth-adv summary{cursor:pointer;font-size:13px}
 .bubble{font-size:10px;border-radius:8px;padding:1px 5px;margin-top:2px;display:inline-block}
 .st-go{background:#214d33;color:#7fe0a8}.st-wait{background:#333b47;color:#aeb8c6}.st-no{background:#4d2222;color:#f0978e}.st-back{background:#4d3a1d;color:#e8c377}.st-hold{background:#1d3a4d;color:#7fc4e8}.st-none{background:#242b36;color:#667086}
 ul.scroll-list,ul.chron{list-style:none}
@@ -373,6 +406,7 @@ footer{color:var(--dim);font-size:12px;padding:8px 18px 16px}
   <section class="panel"><h2>출병 중인 성</h2>${posCards}
     <h2 style="margin-top:14px">관심 성 (안개)</h2>${watchCards}${watchFoot}</section>
   <section class="panel"><h2>책사 원탁</h2>${councilHtml}
+    <h2 style="margin-top:14px">책사 성장</h2>${growthHtml}
     <h2 style="margin-top:14px">병력</h2>${troopsHtml}</section>
   <section class="panel col3"><h2>척후 소식</h2><ul class="scroll-list">${scoutHtml}</ul>
     <h2 style="margin-top:14px">전투 연대기</h2><ul class="chron">${chronHtml}</ul>

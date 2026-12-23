@@ -198,6 +198,20 @@ async function morningCouncil(opts) {
       disclosures: a.inputs && Array.isArray(a.inputs.disclosures) ? a.inputs.disclosures : undefined,
     }));
   }
+  // 책사 성장 분류 편승(지령 041): 주 첫 거래일(opts.growthWeekly)에만 미분류 케이스를
+  // counsel '같은 호출'에 실어 해석/운 판정 — 호출 수 증가 0, daily_max 그대로.
+  const advisorGrowth = require('./advisor_growth');
+  let growthCases = [];
+  if (opts.growthWeekly === true) {
+    try { growthCases = advisorGrowth.pendingForWeekly(opts); } catch (e) { /* 성장 기록 실패는 군의를 막지 않는다 */ }
+    if (growthCases.length > 0) {
+      llmData.growth_cases = growthCases;
+      llmData.existing_lessons = advisorGrowth.readLessons(opts).items
+        .filter((l) => l.status !== 'discarded')
+        .map((l) => ({ id: l.id, advisor: l.advisor, text: l.text }));
+    }
+  }
+
   // 신호 1 외부 자료: 당일 수집된 DART 공시 제목(있으면) — <data> 블록으로 격리(인젝션 방지).
   // 무료 뉴스 헤드라인은 고정 소스 부재로 생략(수집되면 같은 자리에 추가).
   const dartState = state.read('dart_disclosures', opts);
@@ -208,10 +222,24 @@ async function morningCouncil(opts) {
   let marketLines = null;
   let todayActions = null;
   let counselUsed = false;
-  const res = strategist.call('counsel', { data: llmData, external, councilRequested: agendas.length > 0 }, opts.strategistOpts || opts);
+  const res = strategist.call('counsel', { data: llmData, external, councilRequested: agendas.length > 0, growthRequested: growthCases.length > 0 }, opts.strategistOpts || opts);
+  // 성장 분류 반영(지령 041) — 응답 불량·숫자 근거 없는 교훈은 모듈이 거부(미분류 유지 → 다음 주 재시도)
+  if (growthCases.length > 0 && res.ok && res.data && Array.isArray(res.data.growth)) {
+    try {
+      const gr = advisorGrowth.applyClassification(res.data.growth, opts);
+      logGunshi('growth_classified', 'counsel', { applied: gr.applied, rejected: gr.rejected }, opts);
+    } catch (e) {
+      logGunshi('growth_failed', 'counsel', { error: String(e.message).slice(0, 80) }, opts);
+    }
+  }
+  // 숫자 검증용 사본: 성장 분류 입력(growth_cases·existing_lessons)은 제외 — 그 수치가
+  // allowed set에 들어가면 월요일마다 market_lines·signal1 검증이 느슨해진다(군사 지적 041 중간 2)
+  const verifyBase = Object.assign({}, llmData);
+  delete verifyBase.growth_cases;
+  delete verifyBase.existing_lessons;
   if (res.ok && res.data) {
     const outText = JSON.stringify([res.data.market_lines, res.data.today_actions]);
-    const check = verifyNumbers(outText, llmData);
+    const check = verifyNumbers(outText, verifyBase);
     if (check.ok) {
       marketLines = (res.data.market_lines || []).slice(0, 2);
       todayActions = (res.data.today_actions || []).slice(0, 3);
@@ -225,7 +253,7 @@ async function morningCouncil(opts) {
   let signal1 = { on: false, source: 'conservative_off', rationale: null };
   if (res.ok && res.data && res.data.signal1 && typeof res.data.signal1.on === 'boolean') {
     const s1 = res.data.signal1;
-    const chk1 = verifyNumbers(JSON.stringify(s1), llmData);
+    const chk1 = verifyNumbers(JSON.stringify(s1), verifyBase);
     if (chk1.ok) {
       signal1 = {
         on: s1.on, source: 'llm',
