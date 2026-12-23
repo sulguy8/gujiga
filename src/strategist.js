@@ -134,6 +134,12 @@ function buildInput(feature, payload) {
     hint = hint.replace(/\s*\}\s*$/, '') +
       ', "council_voices": [신뢰 입력의 council_agendas 각 안건마다 노숙(미장·해외 — 국고채 3년 금리·원달러 환율도 근거에 반영)·순욱(실적·가치 — 성장성과 재무 체력을 나눠 보고, 체력이 5점 만점에 2 이하면 confidence는 최대 3)·육손(이벤트·일정)·장송(공시·뉴스 — 각 안건의 disclosures 목록만 근거로 판단, 목록이 없거나 비어 있으면 "정보 없음") 4건 — {agenda_id, advisor, stance(출병|관망|반대|회군|보유 중 하나 — 보유는 hold 안건 전용), confidence(1~5 정수), rationale(한 줄)}. 해당 분야 자료가 없으면 stance 관망·rationale "정보 없음"] }';
   }
+  // 책사 성장 분류 편승(지령 041): 월요일 counsel '같은 호출'에 미분류 케이스의
+  // 해석/운 판정을 함께 요구 — 별도 AI 회차 0. 끝 '}' 벗기고 잇는 체인은 책사단과 동일.
+  if (payload.growthRequested) {
+    hint = hint.replace(/\s*\}\s*$/, '') +
+      ', "growth": [신뢰 입력의 growth_cases 각 항목마다 {id, cause("해석" 또는 "운" — 재료는 이미 기계가 걸렀다. 근거·해석이 타당했는데 시장이 반대로 갔으면 운, 읽는 방식이 틀렸으면 해석), lesson(해석일 때만 한 줄 — 반드시 그 케이스의 숫자(rel_return 등)를 근거로 인용, 운이면 null), same_as(기존 교훈 id와 같은 뜻이면 그 id, 아니면 null)}] }';
+  }
   parts.push(hint);
   return parts.join('\n');
 }
