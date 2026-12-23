@@ -227,15 +227,18 @@ function agenda5() {
 function agenda6() {
   const L = ['## 안건 6. 패턴 — 가설 증거 집계(gujiga 장부 기준)', ''];
   const eb = (state.read('evidence_book', {}) || { items: [] }).items.filter((e) => inRange(e.evidence_date));
+  const pend = (state.read('pending_judgments', {}) || { items: [] }).items;
   const ids = ['HYP-C1', 'HYP-B7', 'HYP-C4', 'HYP-C2', 'HYP-B2'];
-  L.push('| 가설 | 증거 수 | success | fail | 비고 |');
-  L.push('|---|---|---|---|---|');
+  L.push('| 가설 | 확정 증거 | success | fail | 군주 판정 대기 | 비고 |');
+  L.push('|---|---|---|---|---|---|');
   for (const id of ids) {
     const mine = eb.filter((e) => e.hypothesis_id === id);
     const s = mine.filter((e) => e.outcome === 'success').length;
     const f = mine.filter((e) => e.outcome === 'fail').length;
-    L.push(`| ${id} | ${mine.length} | ${s} | ${f} | ${mine.length === 0 ? '기록 없음' : ''} |`);
+    const p = pend.filter((e) => e.hypothesis_id === id).length;
+    L.push(`| ${id} | ${mine.length} | ${s} | ${f} | ${p} | ${mine.length === 0 && p === 0 ? '기록 없음' : ''} |`);
   }
+  if (pend.length) L.push('', `판정 대기 합계 ${pend.length}건 — 회군의 trade 증거는 판정식이 없으면 군주 확정(관문 /judgments) 전까지 여기 머문다.`);
   L.push('');
   L.push('- C1 날씨 판정 세부(주간 0/4·누적 3/8)·화공 금지 기회비용(알지노믹스·RFHIC, 표본 2)은 **Aside 군영.md 메모가 정본** — gujiga 장부엔 해당 집계 없음(기록 없음으로 처리, 추정 금지).');
   return L;
