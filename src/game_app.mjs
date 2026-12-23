@@ -112,7 +112,9 @@ async function initStage() {
     renderer.setClearColor(0x000000, 0);
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
     const scene = new THREE.Scene();
-    scene.fog = new THREE.Fog(0x46546a, 16, 34); // 약한 거리 안개(B3)
+    // 약한 거리 안개(B3) — 색은 천시별 하늘 하단색에 맞춤(군사 지적 044: 맑은 날 톤 불일치)
+    const fogColor = DATA.state.weather === 'attack' ? 0x9db8d8 : DATA.state.weather === 'defense' ? 0x46546a : 0x6b7687;
+    scene.fog = new THREE.Fog(fogColor, 16, 34);
     const cam = new THREE.PerspectiveCamera(50, 2, 0.1, 100);
     scene.add(new THREE.AmbientLight(0xaabbcc, 0.9));
     const sun = new THREE.DirectionalLight(0xffe2a8, DATA.state.weather === 'attack' ? 1.2 : DATA.state.weather === 'defense' ? 0.45 : 0.75);
@@ -195,8 +197,9 @@ async function initStage() {
         grp.add(flag);
         grp.userData.flag = flag;
       }
-      if (c.fog > 0 && MOTION === 'full') {
-        // 안개 입자(지령 044 B2 — 구 껍데기 대체): 성 주변 옅은 점 구름
+      if (c.fog > 0) {
+        // 안개 입자(지령 044 B2 — 구 껍데기 대체): 성 주변 옅은 점 구름. 정지물이라
+        // 모션 축소와 무관(게이트 제거 — 군사 지적 044: 축소 사용자도 '관심 성 안개' 정보 유지)
         const n = 60;
         const fg = new THREE.BufferGeometry();
         const arr = new Float32Array(n * 3);
@@ -260,7 +263,8 @@ async function initStage() {
         scene.add(pulsePts);
         pulseUntil = performance.now() + 2500;
       },
-      resume() { requestAnimationFrame(loop); }, // 재토글 복귀(루프는 use3d=false면 스스로 멈춘다)
+      // 재토글 복귀 — 옛 rAF 체인이 아직 살아 있으면 새로 걸지 않는다(이중 루프 방지, 군사 지적 044)
+      resume() { if (!looping) { lastT = null; requestAnimationFrame(loop); } },
     };
     // 카메라(B4): 처음엔 보유 성이 화면 가운데 오게(보유 평균 방향에서 바라봄),
     // 자동 회전은 한 바퀴 약 75초(60초 이상), 마우스 조작 시 자동 회전 멈춤(userTheta 고정).
@@ -296,6 +300,8 @@ async function initStage() {
     // 저fps로 오판돼 2D로 떨어지던 버그). 숨김이 끼면 측정 리셋(createFpsMeter).
     const meter = createFpsMeter(2000);
     let fpsChecked = localStorage.getItem(LS_MODE) === '3d'; // 수동 3D 강제면 측정 생략
+    let looping = false; // 루프 체인 생존 여부(resume 이중 스케줄 방지)
+    let lastT = null; // 직전 프레임 시각 — 회전은 시간 기반(주사율 무관)
     function fit() {
       const w = canvas.clientWidth || 800;
       const h = canvas.clientHeight || 340;
@@ -306,9 +312,10 @@ async function initStage() {
     fit();
     window.addEventListener('resize', fit);
     function loop() {
-      if (!use3d) return; // 2D 전환 시 정지
+      if (!use3d) { looping = false; return; } // 2D 전환 시 정지
+      looping = true;
       const now = performance.now();
-      if (document.hidden) { meter.tick(now, true); requestAnimationFrame(loop); return; } // 백그라운드: 렌더·측정 보류
+      if (document.hidden) { meter.tick(now, true); lastT = null; requestAnimationFrame(loop); return; } // 백그라운드: 렌더·측정 보류
       if (!fpsChecked) {
         const avg = meter.tick(now, false);
         if (avg != null) {
@@ -320,8 +327,12 @@ async function initStage() {
           }
         }
       }
+      // 자동 회전은 시간 기반 0.084 rad/s(한 바퀴 약 75초 — 주사율 무관, 군사 지적 044).
+      // dt 상한 0.1s: 탭 전환 직후 큰 점프 방지.
+      const dt = lastT == null ? 0 : Math.min(0.1, (now - lastT) / 1000);
+      lastT = now;
       if (MOTION === 'full') {
-        theta += 0.0014; // 자동 회전 — 60fps 기준 한 바퀴 약 75초(지령 044 B4: 60초 이상)
+        theta += dt * 0.084;
         const th = userTheta != null ? userTheta : theta;
         cam.position.set(Math.sin(th) * radius, 7, Math.cos(th) * radius);
         cam.lookAt(0, 0, 0);
@@ -332,7 +343,9 @@ async function initStage() {
           if (now > pulseUntil) { scene.remove(pulsePts); pulsePts = null; } else { pulsePts.position.y = 1 + ((pulseUntil - now) % 500) / 500; }
         }
       } else {
-        cam.position.set(0, 7, 11);
+        // 모션 축소: 자동 회전 없이 고정 — 방향은 보유 성 평균(초기 theta, 군사 지적 044)
+        const th = userTheta != null ? userTheta : theta;
+        cam.position.set(Math.sin(th) * radius, 7, Math.cos(th) * radius);
         cam.lookAt(0, 0, 0);
       }
       renderer.render(scene, cam);

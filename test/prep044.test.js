@@ -104,7 +104,7 @@ test('클라 소스: 보일 때만 측정·수동 선택 기억·자동 회전 6
   assert.match(app, /createFpsMeter\(2000\)/, 'fps 측정기 사용');
   assert.match(app, /meter\.tick\(now, true\)/, '숨김 틱 전달(리셋)');
   assert.match(app, /localStorage\.setItem\(LS_MODE/, '수동 3D/2D 기억');
-  assert.match(app, /theta \+= 0\.0014/, '자동 회전 상수(한 바퀴 약 75초)');
+  assert.match(app, /theta \+= dt \* 0\.084/, '자동 회전 시간 기반(0.084rad/s — 주사율 무관 약 75초/바퀴)');
   assert.match(app, /userTheta != null \? userTheta : theta/, '마우스 조작 시 자동 회전 멈춤');
   assert.match(app, /alpha: true/, '하늘은 CSS 그라데이션 투과');
   assert.match(app, /CanvasTexture/, '이름표 스프라이트(외부 자원 0)');

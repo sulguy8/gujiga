@@ -49,6 +49,8 @@ export function motionLevel(prefersReduced) {
 }
 
 // 책사 원탁 좌석 배치(지령 044 A3) — 13인 각도 균등 + 겹침 없는 반지름 자동 산출.
+// ※ 쌍둥이 구현: src/web_game.js(SEAT_W/SEAT_H·seatPos·overlap 인라인, CJS라 import 불가)와
+//   같은 수식이다 — 상수·스캔 로직을 바꾸면 두 파일을 함께 고칠 것(테스트가 양쪽 219를 단언).
 // 좌석은 세로로 긴 '사각형'(이름표+배지)이라 중심 거리 공식만으론 부족 — 실제 사각형
 // 교차(dx<W && dy<H)가 전 쌍에서 0이 될 때까지 반지름을 1px씩 올려 찾는다(결정적).
 export function seatPositions(count, radius) {
