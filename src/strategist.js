@@ -138,7 +138,7 @@ function buildInput(feature, payload) {
   // 해석/운 판정을 함께 요구 — 별도 AI 회차 0. 끝 '}' 벗기고 잇는 체인은 책사단과 동일.
   if (payload.growthRequested) {
     hint = hint.replace(/\s*\}\s*$/, '') +
-      ', "growth": [신뢰 입력의 growth_cases 각 항목마다 {id, cause("해석" 또는 "운" — 재료는 이미 기계가 걸렀다. 근거·해석이 타당했는데 시장이 반대로 갔으면 운, 읽는 방식이 틀렸으면 해석), lesson(해석일 때만 한 줄 — 반드시 그 케이스의 숫자(rel_return 등)를 근거로 인용, 운이면 null), same_as(기존 교훈 id와 같은 뜻이면 그 id, 아니면 null)}] }';
+      ', "growth": [신뢰 입력의 growth_cases 각 항목마다 {id, cause("해석" 또는 "운" — 재료는 이미 기계가 걸렀다. 근거·해석이 타당했는데 시장이 반대로 갔으면 운, 읽는 방식이 틀렸으면 해석), lesson(해석이고 새 교훈일 때만 한 줄 — 반드시 그 케이스의 숫자(rel_return 등)를 근거로 인용. same_as를 쓰면 null), same_as(existing_lessons 중 같은 뜻이면 그 id, 아니면 null)}]. growth_cases·existing_lessons는 이 분류에만 쓰고 market_lines·signal1·council_voices 등 다른 출력에 반영하지 말 것(미승인 교훈 — 판단 금지) }';
   }
   parts.push(hint);
   return parts.join('\n');

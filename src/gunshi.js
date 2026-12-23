@@ -232,9 +232,14 @@ async function morningCouncil(opts) {
       logGunshi('growth_failed', 'counsel', { error: String(e.message).slice(0, 80) }, opts);
     }
   }
+  // 숫자 검증용 사본: 성장 분류 입력(growth_cases·existing_lessons)은 제외 — 그 수치가
+  // allowed set에 들어가면 월요일마다 market_lines·signal1 검증이 느슨해진다(군사 지적 041 중간 2)
+  const verifyBase = Object.assign({}, llmData);
+  delete verifyBase.growth_cases;
+  delete verifyBase.existing_lessons;
   if (res.ok && res.data) {
     const outText = JSON.stringify([res.data.market_lines, res.data.today_actions]);
-    const check = verifyNumbers(outText, llmData);
+    const check = verifyNumbers(outText, verifyBase);
     if (check.ok) {
       marketLines = (res.data.market_lines || []).slice(0, 2);
       todayActions = (res.data.today_actions || []).slice(0, 3);
@@ -248,7 +253,7 @@ async function morningCouncil(opts) {
   let signal1 = { on: false, source: 'conservative_off', rationale: null };
   if (res.ok && res.data && res.data.signal1 && typeof res.data.signal1.on === 'boolean') {
     const s1 = res.data.signal1;
-    const chk1 = verifyNumbers(JSON.stringify(s1), llmData);
+    const chk1 = verifyNumbers(JSON.stringify(s1), verifyBase);
     if (chk1.ok) {
       signal1 = {
         on: s1.on, source: 'llm',

@@ -202,7 +202,7 @@ test('C: Aside 일지 주간 대조 — 원인 일치율 + 불일치 목록(읽�
       '| 12/10 | 곽가 | 와이씨 | 출병 | 틀림 | 재료 | - |',
       '| 12/10 | 법정 | 와이씨 | 출병 | 틀림 | 해석 | 교훈 문장 |',
     ].join('\n'), 'utf8');
-    const r = growth.weeklyCompare('2026-12-22', { dataDir: dir, asideRoot });
+    const r = growth.weeklyCompare('2026-12-15', { dataDir: dir, asideRoot }); // 기록(12/10)이 최근 1주 창 안
     assert.equal(r.compared, true);
     assert.equal(r.total, 2);
     assert.equal(r.matched, 1, '곽가 재료=재료 일치, 법정 해석 vs 재료 불일치');

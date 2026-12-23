@@ -24,8 +24,8 @@ const crypto = require('node:crypto');
 const ledger = require('./ledger');
 const paths = require('./paths');
 const state = require('./state');
-const council = require('./council');
-const market = require('./market');
+// council·market은 수집 함수 안에서 지연 로드 — /game(web_game)이 이 모듈의 읽기 전용
+// summary만 쓸 때 판단 모듈이 간접 로드되지 않게(군사 경미 041, 036 동결 조건 취지).
 
 const WEEKLY_BATCH_MAX = 10; // 주 1회 LLM 편승당 분류 상한(프롬프트 비대 방지)
 const REVIEW_THRESHOLD = 3; // 반복 3회 이상 → 심사 대기(정본 규칙)
@@ -55,6 +55,7 @@ function writeLessons(book, opts) {
 
 // --- 재료(데이터 문제) 기계 판정: 의견일 스냅샷의 결측·이월·수집 단절 표시 ---
 function materialCheck(date, opts) {
+  const market = require('./market'); // 지연 로드(경미 041 — 표시 경로에서 미로드)
   const snap = market.loadSnapshot(date, opts);
   if (!snap) return { material: true, basis: ['스냅샷 없음(수집 실패일)'] };
   const basis = [];
@@ -71,8 +72,8 @@ function materialCheck(date, opts) {
 // 대상: 타이밍(5d) 채점 hit/miss 중 ① miss 전부 ② hit인데 '소수 의견'(같은 안건에서
 // 자기 stance가 다수가 아니고, 다수 쪽이 틀린 경우 — 정본: "다수가 틀렸는데 혼자 맞힌").
 function collectCases(opts) {
-  const rows = council.readVerdicts(opts);
-  const verdicts = rows.filter((r) => !r.type && r.advisor && r.advisor !== '제갈량' || (!r.type && r.advisor === '제갈량'));
+  const council = require('./council'); // 지연 로드(경미 041)
+  const rows = council.readVerdicts(opts); // 제갈량(종합) 의견도 케이스 대상(정본 — 종합도 교훈 대상)
   const byId = new Map(rows.filter((r) => !r.type).map((r) => [r.id, r]));
   const scores = rows.filter((r) => r.type === 'score' && (r.horizon || 5) === 5 && ['hit', 'miss'].includes(r.score_result));
   const scoreByVerdict = new Map(scores.map((s) => [s.verdict_id, s]));
@@ -151,13 +152,16 @@ function applyClassification(results, opts) {
   const book = readLessons(opts);
   let applied = 0;
   let rejected = 0;
+  const handled = new Set(); // 결과 배열 내 같은 id 이중 적용 방지(군사 경미 041)
   for (const r of results) {
     const c = r && byId.get(r.id);
-    if (!c || c.cause != null || classified.has(r.id)) { rejected++; continue; }
+    if (!c || c.cause != null || classified.has(r.id) || handled.has(r.id)) { rejected++; continue; }
+    handled.add(r.id);
     if (!['해석', '운'].includes(r.cause)) { rejected++; continue; }
     let lessonId = null;
-    if (r.cause === '해석' && r.lesson) {
-      if (!lessonValid(r.lesson, c)) { rejected++; continue; } // 숫자 근거 없으면 통째 거부(미분류 유지)
+    if (r.cause === '해석') {
+      // 기존 교훈 반복(same_as): 문장 재작성 불필요 — 반복 집계만(군사 중간 4: 재인용 거부로
+      // 반복이 영구 누락되는 것 방지). 새 교훈이면 문장+숫자 근거 필수.
       const sameAs = r.same_as && book.items.find((l) => l.id === r.same_as && l.advisor === c.advisor);
       if (sameAs) {
         sameAs.count += 1;
@@ -165,7 +169,8 @@ function applyClassification(results, opts) {
         sameAs.updated_at = new Date().toISOString();
         if (sameAs.count >= REVIEW_THRESHOLD && sameAs.status === 'candidate') sameAs.status = 'review_wait';
         lessonId = sameAs.id;
-      } else {
+      } else if (r.lesson) {
+        if (!lessonValid(r.lesson, c)) { rejected++; continue; } // 숫자 근거 없으면 통째 거부(미분류 유지)
         lessonId = `LES-${c.advisor}-${crypto.randomUUID().slice(0, 8)}`;
         book.items.push({
           id: lessonId, advisor: c.advisor, text: String(r.lesson).slice(0, 200), count: 1,
@@ -173,6 +178,10 @@ function applyClassification(results, opts) {
           status: 'candidate', trial: null,
           created_at: new Date().toISOString(), updated_at: new Date().toISOString(),
         });
+      } else {
+        // 해석인데 교훈도 same_as도 없음 — 확정하면 교훈이 영구 누락(군사 중간 4): 미분류 유지
+        rejected++;
+        continue;
       }
     }
     // 분류 확정은 별도 행(원장 불변 — case 행 수정 금지)
@@ -227,7 +236,9 @@ function trackTrial(opts) {
   let tracked = 0;
   for (const l of trials) {
     const seen = new Set((l.trial.pairs || []).map((p) => p.verdict_id));
-    for (const c of cases.filter((x) => x.advisor === l.advisor && !seen.has(x.verdict_id))) {
+    // 시험은 '승인 이후' 채점분만(군사 중간 3 — 과거 케이스로 10건이 즉시 소진되는 것 방지)
+    for (const c of cases.filter((x) => x.advisor === l.advisor && !seen.has(x.verdict_id)
+      && String(x.created_at || '') > l.trial.started_at)) {
       if (l.trial.scored >= l.trial.target) break;
       l.trial.pairs.push({ verdict_id: c.verdict_id, date: c.date, baseline: c.result, with_lesson: null }); // 병기 자리(비활성)
       l.trial.scored += 1;
@@ -304,7 +315,10 @@ function weeklyCompare(date, opts) {
   if (readCases(opts).some((r) => r.type === 'aside_compare' && r.date === date)) {
     return { compared: false, reason: 'already_compared' };
   }
-  const asideRows = parseAsideJournal(fs.readFileSync(f, 'utf8'), date); // 읽기만
+  // 최근 1주 행만(군사 중간 6 — 전체 이력 재대조로 일치율이 누적 중복 계상되는 것 방지)
+  const weekAgo = new Date(new Date(`${date}T00:00:00`).getTime() - 8 * 864e5).toISOString().slice(0, 10);
+  const asideRows = parseAsideJournal(fs.readFileSync(f, 'utf8'), date) // 읽기만
+    .filter((r) => r.date >= weekAgo && r.date <= date);
   if (asideRows.length === 0) return { compared: false, reason: '주간 기록 없음' };
   const ours = casesView(opts);
   let match = 0;
