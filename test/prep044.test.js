@@ -106,6 +106,8 @@ test('클라 소스: 보일 때만 측정·수동 선택 기억·자동 회전 6
   assert.match(app, /localStorage\.setItem\(LS_MODE/, '수동 3D/2D 기억');
   assert.match(app, /theta \+= dt \* 0\.084/, '자동 회전 시간 기반(0.084rad/s — 주사율 무관 약 75초/바퀴)');
   assert.match(app, /userTheta != null \? userTheta : theta/, '마우스 조작 시 자동 회전 멈춤');
+  // 자동 fps 폴백이 looping을 리셋해야 이후 수동 3D 재토글이 동결되지 않는다(군사 재확인 지적)
+  assert.match(app, /looping = false; \/\/ 체인 종료 표시/, 'fps 폴백 경로의 루프 플래그 리셋');
   assert.match(app, /alpha: true/, '하늘은 CSS 그라데이션 투과');
   assert.match(app, /CanvasTexture/, '이름표 스프라이트(외부 자원 0)');
   assert.ok(!/https?:\/\//.test(app), '외부 URL 0 유지');

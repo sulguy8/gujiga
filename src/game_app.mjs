@@ -322,6 +322,7 @@ async function initStage() {
           fpsChecked = true;
           if (!shouldUse3D({ webglOk: true, avgFps: avg, forced: localStorage.getItem(LS_MODE) || '' })) {
             showBanner('3D 지도 성능 부족', `평균 ${avg.toFixed(0)}fps — 2D로 전환`, 2500);
+            looping = false; // 체인 종료 표시 — 안 하면 이후 수동 3D 재토글 때 resume 가드가 재가동을 막는다
             setMode(false);
             return;
           }
