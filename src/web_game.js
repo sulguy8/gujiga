@@ -276,6 +276,20 @@ function renderGame(opts, query) {
   const gro = (g.growth && g.growth.byAdvisor) || {};
   const lessonsAll = (g.growth && g.growth.lessons) || [];
   const lessonsOf = (a) => lessonsAll.filter((l) => l.advisor === a && l.status !== 'discarded');
+  // 좌석 반지름(지령 044 A3 — game_scenes.seatRadius와 동일 스캔): 좌석 '사각형'(이름표·배지
+  // 포함)이 전 쌍에서 교차 0이 될 때까지 반지름 증가. 높이는 실측 84.7px(폰트 렌더링)라
+  // 여유 86으로 스캔(서브픽셀 겹침 방지). 13인 기준 r=219 → 판 548px.
+  const SEAT_W = 72;
+  const SEAT_H = 86;
+  const nSeat = Math.max(advisorsAll.length, 2);
+  const seatPos = (r) => Array.from({ length: nSeat }, (_, i) => {
+    const a = (2 * Math.PI / nSeat) * i - Math.PI / 2;
+    return { x: Math.cos(a) * r, y: Math.sin(a) * r };
+  });
+  const overlap = (ps) => ps.some((p, i) => ps.some((q, j) => j > i && Math.abs(p.x - q.x) < SEAT_W && Math.abs(p.y - q.y) < SEAT_H));
+  let seatR = 150;
+  while (seatR < 400 && overlap(seatPos(seatR))) seatR++;
+  const tableSize = seatR * 2 + 110;
   const seats = advisorsAll.map((a, i) => {
     const v = verdicts.find((x) => x.advisor === a);
     const r = ranks[a] || {};
@@ -286,7 +300,7 @@ function renderGame(opts, query) {
     const exp = typeof r.total_judged === 'number' ? r.total_judged : 0;
     const les = lessonsOf(a);
     const reviewWait = les.some((l) => l.status === 'review_wait');
-    return `<div class="seat" style="--a:${angle}deg" title="${esc(a)}${v ? ' — ' + esc(v.stance) + (v.rationale ? ': ' + esc(String(v.rationale).slice(0, 80)) : '') : ''}">
+    return `<div class="seat" style="--a:${angle}deg; --r:${seatR}px" title="${esc(a)}${v ? ' — ' + esc(v.stance) + (v.rationale ? ': ' + esc(String(v.rationale).slice(0, 80)) : '') : ''}">
       ${assetOrSvg(`advisor_${a}.png`, SVG.advisor, 'adv-img', a)}
       <div class="adv-name">${esc(a)}${reviewWait ? '<span class="dot-review" title="심사 대기 교훈 있음"></span>' : ''}</div>
       <div class="adv-stars" title="최근 10건 적중률 기반">${stars(r.recent10_hit_rate != null ? r.recent10_hit_rate : r.hit_rate)}</div>
@@ -311,7 +325,7 @@ function renderGame(opts, query) {
     </details>`;
   }).join('') || '<div class="empty">성장 기록 없음(채점 적립 후 생성)</div>';
   const councilHtml = (verdicts.length || Object.keys(ranks).length)
-    ? `<div class="table-round">${seats}<div class="table-center">${assetOrSvg('advisor_제갈량.png', SVG.advisor, 'adv-img', '제갈량')}<div class="adv-name">제갈량</div>${vDate ? esc(vDate) + ' 표결' : '표결 없음'}${synth ? `<br><b>종합: ${esc(synth.stance)}</b>` : ''}</div></div>`
+    ? `<div class="table-round" style="width:${tableSize}px;height:${tableSize}px">${seats}<div class="table-center">${assetOrSvg('advisor_제갈량.png', SVG.advisor, 'adv-img', '제갈량')}<div class="adv-name">제갈량</div>${vDate ? esc(vDate) + ' 표결' : '표결 없음'}${synth ? `<br><b>종합: ${esc(synth.stance)}</b>` : ''}</div></div>`
     : '<div class="empty">책사단 기록 없음</div>';
 
   // --- 척후 두루마리 ---
@@ -347,11 +361,12 @@ function renderGame(opts, query) {
 body{background:var(--bg);color:var(--ink);font-family:'Malgun Gothic','맑은 고딕',sans-serif;min-width:1280px}
 a{color:var(--gold)}
 .sky{position:relative;height:190px;overflow:hidden;border-bottom:2px solid var(--line)}
-.sky-clear{background:linear-gradient(#2c4a6e,#6e5a33)}
-.sky-cloud{background:linear-gradient(#2b3545,#3a4455)}
-.sky-rain{background:linear-gradient(#1b2330,#232c3a)}
-.sky-none{background:#20283a}
-.sky{height:340px}
+/* 천시별 하늘(지령 044 B1 — 완전 검정 금지): 공격=맑은 낮, 중립=흐림, 방어=어두운 비구름 */
+.sky-clear{background:linear-gradient(#7db3e8 0%,#a8c8e8 45%,#c9b98a 100%)}
+.sky-cloud{background:linear-gradient(#5a6a80 0%,#78869a 55%,#8d99ad 100%)}
+.sky-rain{background:linear-gradient(#2e3a4e 0%,#3a4860 55%,#46546a 100%)}
+.sky-none{background:linear-gradient(#3a4458,#4a5468)}
+.sky{height:50vh;min-height:420px}
 #fx{position:absolute;inset:0;width:100%;height:100%}
 #stage3d{position:absolute;inset:0;width:100%;height:100%;display:none}
 .mode-3d #stage3d{display:block}
@@ -359,8 +374,9 @@ a{color:var(--gold)}
 .hud{margin-top:6px;font-size:12px}
 .toggle,.replay{color:var(--gold);cursor:pointer;user-select:none}
 .replay{font-size:11px;margin-left:6px}
-#banner{position:absolute;left:50%;top:40%;transform:translateX(-50%);z-index:5;pointer-events:none;text-align:center}
-.banner-card{background:rgba(20,16,10,0.88);border:2px solid var(--gold);border-radius:10px;padding:14px 26px;color:var(--ink);font-size:20px;letter-spacing:3px;box-shadow:0 0 30px rgba(202,166,90,0.35);animation:bannerIn .5s ease-out}
+/* 사건 두루마리(지령 044 A2): 제목 글자를 덮지 않게 지도 영역 '오른쪽 아래' 고정 + 반투명 */
+#banner{position:absolute;right:18px;bottom:14px;left:auto;top:auto;z-index:5;pointer-events:none;text-align:right;max-width:46%}
+.banner-card{background:rgba(20,16,10,0.72);border:2px solid var(--gold);border-radius:10px;padding:12px 20px;color:var(--ink);font-size:18px;letter-spacing:2px;box-shadow:0 0 30px rgba(202,166,90,0.3);animation:bannerIn .5s ease-out;display:inline-block;text-align:left}
 .banner-sub{font-size:13px;color:var(--dim);letter-spacing:1px;margin-top:6px}
 @keyframes bannerIn{from{opacity:0;transform:scale(.8)}to{opacity:1;transform:scale(1)}}
 .card.alert-wall{animation:wallPulse 1.2s ease-in-out infinite;border-color:#8a3a33}
@@ -369,8 +385,10 @@ a{color:var(--gold)}
 .card.fog-lifting .fog{transition:opacity 6s ease-out;opacity:0.05 !important}
 @media (prefers-reduced-motion: reduce){.windy .lantern{animation:none}.banner-card{animation:none}}
 .sky-inner{position:relative;z-index:2;display:flex;align-items:center;justify-content:space-between;height:100%;padding:0 32px}
-h1{font-size:26px;letter-spacing:4px;color:var(--gold)}
-.sub-h{color:var(--dim);font-size:13px;margin-top:6px}
+h1{font-size:26px;letter-spacing:4px;color:var(--gold);text-shadow:0 1px 6px rgba(0,0,0,.65)}
+.sub-h{color:#e8e2d2;font-size:13px;margin-top:6px;text-shadow:0 1px 4px rgba(0,0,0,.6)}
+.hud .toggle{text-shadow:0 1px 4px rgba(0,0,0,.6)}
+.wind-note{text-shadow:0 1px 4px rgba(0,0,0,.6)}
 .lanterns{display:flex;gap:14px}
 .lantern-slot{position:relative;width:44px;text-align:center}
 .lantern{width:36px;height:52px}
@@ -402,13 +420,13 @@ main{display:grid;grid-template-columns:2fr 1.4fr 1.2fr;gap:14px;padding:14px 18
 .badge-warn{background:#5a2420;color:#ffb0a8;border:1px solid #8a3a33}
 .badge-draft{background:#4d3a1d;color:#e8c377}
 .badge-arch{background:#2a3140;color:#8d99ad}
-.table-round{position:relative;width:360px;height:360px;margin:6px auto}
+.table-round{position:relative;width:548px;height:548px;margin:6px auto;max-width:100%}
 .table-center{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);text-align:center;font-size:12px;color:var(--dim);width:120px}
-.seat{position:absolute;left:50%;top:50%;width:66px;margin-left:-33px;margin-top:-44px;text-align:center;transform:rotate(var(--a)) translate(150px) rotate(calc(-1 * var(--a)))}
-.adv-svg,.adv-img{width:34px;height:34px;border-radius:50%}
-.adv-name{font-size:11px}
-.adv-stars{font-size:9px;color:var(--gold)}
-.adv-exp{font-size:8px;color:var(--dim)}
+.seat{position:absolute;left:50%;top:50%;width:72px;margin-left:-36px;margin-top:-42px;text-align:center;transform:rotate(var(--a)) translate(var(--r,219px)) rotate(calc(-1 * var(--a)))}
+.adv-svg,.adv-img{width:30px;height:30px;border-radius:50%}
+.adv-name{font-size:11px;line-height:1.1;white-space:nowrap}
+.adv-stars{font-size:8px;color:var(--gold);line-height:1.1}
+.adv-exp{font-size:8px;color:var(--dim);line-height:1.1;white-space:nowrap}
 .dot-review{display:inline-block;width:6px;height:6px;border-radius:50%;background:#e8a33d;margin-left:3px;vertical-align:middle}
 details.growth-adv{border:1px solid var(--line);border-radius:8px;margin-bottom:6px;padding:6px 10px;background:#19212d}
 details.growth-adv summary{cursor:pointer;font-size:13px}
@@ -549,6 +567,7 @@ function gatherSceneState(g, opts, date) {
     const price = quotes[w.symbol] != null ? quotes[w.symbol] : null;
     return {
       symbol: w.symbol, name: symbols.nameOf(w.symbol, opts) || w.name || w.symbol,
+      price, // 3D 이름표(종목명·현재가 — 지령 044 B2)
       fogNearPct: price != null && w.entry_high != null ? Math.round(((price / w.entry_high) - 1) * 1000) / 10 : null,
     };
   });
