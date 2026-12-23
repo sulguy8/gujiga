@@ -271,17 +271,26 @@ function ensureBackfill(opts) {
 // --- Aside 일지 주간 대조(읽기만) ---
 // Aside '## 주간 기록' 표(| 날짜 | 책사 | 안건 | 의견 | 결과 | 원인 | 교훈 후보 |)와
 // gujiga 분류를 (의견일, 책사) 키로 대조 — 원인 일치율 1줄 + 불일치 목록.
-function parseAsideJournal(text) {
+function parseAsideJournal(text, refDate) {
   const sec = String(text).split('## 주간 기록')[1];
   if (!sec) return [];
+  const refYear = Number(String(refDate || '2026-01-01').slice(0, 4));
+  const refMonth = Number(String(refDate || '2026-01-01').slice(5, 7));
   const out = [];
   for (const line of sec.split('\n')) {
     const m = line.match(/^\|\s*([0-9/\-.]+)\s*\|\s*([^|]+)\|\s*([^|]*)\|\s*([^|]*)\|\s*([^|]*)\|\s*([^|]*)\|/);
     if (!m) continue;
     const rawDate = m[1].trim();
-    // 12/18 → 2026-12-18 정규화(연도 없는 표기 허용)
-    const date = /^\d{4}-/.test(rawDate) ? rawDate
-      : `2026-${rawDate.replace(/\//g, '-').split('-').map((x) => x.padStart(2, '0')).join('-')}`;
+    let date;
+    if (/^\d{4}-/.test(rawDate)) {
+      date = rawDate;
+    } else {
+      // '12/18' 같은 연도 없는 표기: 대조 기준일(refDate)의 연도로 보되,
+      // 연초에 지난해 12월 기록을 대조하는 경계는 전년으로 보정(기록월 >> 기준월).
+      const [mm, dd] = rawDate.replace(/\./g, '/').split('/').map((x) => x.padStart(2, '0'));
+      const year = Number(mm) > refMonth + 6 ? refYear - 1 : refYear;
+      date = `${year}-${mm}-${dd}`;
+    }
     out.push({ date, advisor: m[2].trim(), cause: m[6].trim() });
   }
   return out.filter((r) => r.advisor && r.cause && !/^-+$/.test(r.cause) && !/원인/.test(r.cause));
@@ -291,7 +300,11 @@ function weeklyCompare(date, opts) {
   if (!opts.asideRoot) return { compared: false, reason: 'asideRoot 없음' };
   const f = path.join(opts.asideRoot, 'trading', 'playbook', '책사_성장일지.md');
   if (!fs.existsSync(f)) return { compared: false, reason: '일지 없음' };
-  const asideRows = parseAsideJournal(fs.readFileSync(f, 'utf8')); // 읽기만
+  // 주 1회 멱등: 같은 날짜 대조가 이미 있으면 재기록하지 않는다
+  if (readCases(opts).some((r) => r.type === 'aside_compare' && r.date === date)) {
+    return { compared: false, reason: 'already_compared' };
+  }
+  const asideRows = parseAsideJournal(fs.readFileSync(f, 'utf8'), date); // 읽기만
   if (asideRows.length === 0) return { compared: false, reason: '주간 기록 없음' };
   const ours = casesView(opts);
   let match = 0;
