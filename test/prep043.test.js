@@ -123,7 +123,7 @@ test('서버: GAME_DATA 주입 — 입성·승전·회군·레벨업 사건 id�
     assert.ok(m, 'GAME_DATA 인라인');
     const data = JSON.parse(m[1]);
     const ids = data.events.map((e) => e.id);
-    assert.ok(ids.includes('enter:0000203700'), '12/21 입성');
+    assert.ok(ids.includes('enter:2026-12-21:0000203700'), '12/21 입성');
     assert.ok(ids.includes('victory:real:0000009700'), '12/17 와이씨 승전');
     assert.ok(ids.includes('retreat:real:0000073500'), '12/7 회군');
     assert.ok(ids.some((i) => i.startsWith('levelup:법정')), '레벨업(참군 승진)');

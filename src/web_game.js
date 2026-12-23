@@ -471,13 +471,17 @@ function gatherEvents(g, opts) {
   const dataDir = paths.resolveDataDir(opts);
   const events = [];
   const nameOf = (sym) => symbols.nameOf(sym, opts) || sym;
-  // 1 입성: 실전 매수 체결(order_log filled — 같은 주문 중복 행은 1건)
+  // 1 입성: 실전 매수 체결(order_log filled — 같은 주문 중복 행은 1건).
+  // id에 날짜 포함: KIS 주문번호는 '일 단위 채번'이라 다른 날 같은 번호가 가능(037 dedupe와 같은 논점)
+  // — 번호만 쓰면 새 입성이 '본 사건'으로 오인돼 재생이 삼켜진다.
   const seenOd = new Set();
   for (const r of readLedger(dataDir, 'order_log')) {
     if (r.account_type !== 'real' || r.side !== 'buy' || !['filled', 'partial'].includes(r.status)) continue;
-    if (!r.broker_order_no || seenOd.has(r.broker_order_no)) continue;
-    seenOd.add(r.broker_order_no);
-    events.push({ id: `enter:${r.broker_order_no}`, type: 'enter', date: String(r.created_at || '').slice(0, 10), symbol: r.symbol, name: nameOf(r.symbol), qty: r.qty, price: r.price });
+    const day = String(r.created_at || '').slice(0, 10);
+    const key = `${day}|${r.broker_order_no}`;
+    if (!r.broker_order_no || seenOd.has(key)) continue;
+    seenOd.add(key);
+    events.push({ id: `enter:${day}:${r.broker_order_no}`, type: 'enter', date: day, symbol: r.symbol, name: nameOf(r.symbol), qty: r.qty, price: r.price });
   }
   // 2 승전 / 3 회군: trade_result(이익=승전, 손실·0=회군)
   for (const t of readLedger(dataDir, 'trade_result')) {
