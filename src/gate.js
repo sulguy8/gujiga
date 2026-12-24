@@ -122,6 +122,16 @@ function realOrderAllowed(draft, opts) {
   if (by === 'aside_chat') {
     return draft.user_confirmed === true && typeof draft.reason === 'string' && draft.reason.trim().length > 0;
   }
+  if (by === 'telegram') {
+    // 텔레그램 [실행](지령 048 B): 정책 true여도 '수습 10거래일 오작동 0' 통과(cleared) 전엔
+    // 실전 전송 불가 — telegram_exec가 모의로 전환하지만 여기서도 2중으로 막는다(fail-closed).
+    let cleared = false;
+    try {
+      const p = state.read('telegram_exec_probation', opts);
+      cleared = !!(p && p.cleared === true);
+    } catch (e) { cleared = false; }
+    return cleared && draft.user_confirmed === true && typeof draft.reason === 'string' && draft.reason.trim().length > 0;
+  }
   return true;
 }
 

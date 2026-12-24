@@ -167,14 +167,14 @@ test('offset: 처리한 업데이트는 다음 폴링에서 다시 처리하지 
   }
 });
 
-test('안내: 모르는 명령엔 사용법만 답한다(주문 경로 없음)', async () => {
+test('안내→자유 질문(지령 048 A): 일반 텍스트는 군사 엔진 chat — 엔진 부재면 안내(주문 경로 없음)', async () => {
   const dir = setupDir();
   const tg = await fakeTg([upd(500, Number(MY_CHAT), '삼성전자 10주 매수')]);
   try {
-    await listener.pollOnce({ dataDir: dir, telegramUrl: tg.url });
+    // claudeBin 부재 — chat degrade 안내로 답한다('현황' 명령 소개 포함). 주문은 어떤 경우에도 없다.
+    await listener.pollOnce({ dataDir: dir, telegramUrl: tg.url, claudeBin: 'no-such-cli-048' });
     assert.equal(tg.sent.length, 1);
-    assert.match(tg.sent[0].text, /현황.*STOP/s, '명령 안내');
-    assert.match(tg.sent[0].text, /3월/, '주문 버튼은 승인 뒤임을 안내');
+    assert.match(tg.sent[0].text, /군사 엔진 응답 없음|현황/, '자유 질문 degrade 안내');
   } finally {
     await tg.close();
     rm(dir);

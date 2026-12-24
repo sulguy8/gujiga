@@ -370,6 +370,34 @@ async function morningCouncil(opts) {
             L.push(`등애 확인: ${dr.symbol} 주문 뒤 현금 ${cashAfterPct}% (30% 이상 ${cashAfterPct >= 30 ? '충족' : '미달 - 관문이 차단한다'})`);
           }
         }
+        // [실행]/[보류] 버튼 발송(지령 048 B): 출사표 1건당 1회용 토큰 — 주문은 군주가
+        // 버튼 2단계 확인을 거쳐야만(관문 정상 경로). 발송 실패는 군의를 막지 않는다.
+        for (const dr of sortie.drafts) {
+          try {
+            const exec = require('./telegram_exec');
+            const notify2 = require('./notify');
+            const full = Object.assign({
+              account_type: 'real', side: 'buy', entry_low: dr.price, entry_high: dr.price,
+              troops: Math.max(1, Math.floor((dr.qty * dr.price) / 10000)),
+              reason: `장기 몫 출사표(${dr.trigger}) — 지령 047·048`,
+            }, dr);
+            const tk = exec.issueToken(full, opts);
+            await notify2.send({
+              kind: 'long_sortie', title: '장기 몫 출사표',
+              body: `${dr.symbol} ${dr.qty}주 지정가 ${dr.price.toLocaleString('en-US')}원 (${dr.trigger === 'dip' ? '눌림' : dr.trigger === 'drop' ? '급락' : '월말 적립'}) - [실행] 2단계 확인 후 관문 경유`,
+              buttons: tk.buttons,
+            }, opts);
+          } catch (e) { /* 버튼 발송 실패 — 군의 보고 줄은 이미 남음 */ }
+        }
+        // 수습 자동 개방 알림(10거래일 오작동 0 → 실전 개방)
+        try {
+          const exec = require('./telegram_exec');
+          const prob = exec.probationStatus(opts);
+          if (prob.justCleared) {
+            const notify2 = require('./notify');
+            await notify2.send({ kind: 'exec_open', title: '실전 [실행] 개방', body: `텔레그램 [실행] 수습 ${exec.PROBATION_DAYS}거래일 오작동 0 - 실전 자동 개방` }, opts);
+          }
+        } catch (e) { /* 알림 실패 무시 */ }
       }
     } catch (e) { logGunshi('four_slot_fail', 'counsel', { error: String(e.message || '').slice(0, 120) }, opts); }
   }

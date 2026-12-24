@@ -151,7 +151,8 @@ function agenda24() {
 
 // ---------- 안건 3: 신호등 단계별 발동 → 이후 5·20d KODEX ----------
 function agenda3() {
-  const L = ['## 안건 3. 추가 매수 원칙 — 신호등 단계 발동과 이후 지수(기록 집계만)', ''];
+  const L = ['## 안건 3. 추가 매수 원칙 — 신호등 단계 발동과 이후 지수(기록 집계만)', '',
+    '**[종료 2026-12-24 — 지령 048 G]** 추가 매수 원칙은 4칸 구조로 정리됨: 장기 = 조건일 출사표 + 군주 판단, 흐름 = 신호등 단계 증액, 개별 = 물타기 금지·성벽 손절. 코어 2차 트랜치 안건(고정 vs 잔여 반분)은 4칸 대체로 종료. 아래는 기록용 집계.', ''];
   const dir = path.join(D, 'market_snapshot');
   if (!fs.existsSync(dir)) return [...L, '스냅샷 없음 — 기록 없음'];
   const days = [...new Set(fs.readdirSync(dir).filter((f) => /^\d{4}-\d{2}-\d{2}/.test(f) && f.endsWith('.json')).map((f) => f.slice(0, 10)))].filter(inRange).sort();
