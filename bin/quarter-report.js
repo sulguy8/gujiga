@@ -273,6 +273,29 @@ function agenda6() {
   return L;
 }
 
+// ---------- 장기 몫 비교(지령 046 B): 자동 적립 가상가 vs 실제 장기 매수 ----------
+function agendaLongShadow() {
+  const L = ['## 장기 몫 비교 — 자동 적립 가상가 vs 실제 매수(지령 046 B, 4칸 장기 칸)', ''];
+  const shadowBook = state.read('long_shadow', {}) || { entries: [] };
+  const fills = ledgerRows('order_log').filter((r) =>
+    r.slot === 'long' && r.side === 'buy' && ['filled', 'partial'].includes(r.status));
+  if (!shadowBook.entries.length && !fills.length) {
+    L.push('기록 없음(가상 적립일 2027-01-05·2027-02-02 이전이거나 장기 매수 체결 0)');
+    return L;
+  }
+  L.push('| 구분 | 날짜 | 종목 | 수량 | 가격 | 금액 |', '|---|---|---|---|---|---|');
+  for (const e of shadowBook.entries) {
+    L.push(`| 가상(자동 적립) | ${e.date} | ${e.symbol} | ${e.virtual_qty} | ${won(e.price)} | ${won(e.price * e.virtual_qty)} |`);
+  }
+  for (const f of fills) {
+    const q = f.detail && f.detail.filled != null ? f.detail.filled : f.qty;
+    const p = f.detail && f.detail.avgFill != null ? f.detail.avgFill : f.price;
+    L.push(`| 실제(군주 실행) | ${(f.filled_at || f.created_at || '').slice(0, 10)} | ${f.symbol} | ${q} | ${won(p)} | ${won(p * q)} |`);
+  }
+  L.push('', '(평가 차이는 3월 회의 시점 시세로 — 여기서는 매수가·날짜 원기록만. 가상가는 해당일 아침 시세 = 전 거래일 종가 근사. 12월 기보유 KODEX 1주는 비교 창(01·02월) 밖 — 표에 없음)');
+  return L;
+}
+
 // ---------- 안건 7·9: 시스템 ----------
 function agenda79() {
   const L = ['## 안건 7·9. 시스템 — 관문 꺼짐·루틴 지각·동결 예외', ''];
@@ -379,6 +402,7 @@ const out = [
   ...agenda3(), '',
   ...agenda5(), '',
   ...agenda6(), '',
+  ...agendaLongShadow(), '',
   ...agenda79(),
 ].join('\n');
 

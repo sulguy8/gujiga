@@ -15,6 +15,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const ledger = require('./ledger');
+const state = require('./state'); // long_shadow 기록(지령 046 B)
 
 const CONFIG_PATH = path.join(__dirname, '..', 'config', 'core.json');
 const DEFAULTS = { mode: 'off', mix_ratio: 50, budget_won: 0 };
@@ -51,6 +52,32 @@ function adviceLine(signalsOn, opts) {
 // 코어 장부(분리 원칙) — 발효 후 출사표·체결 기록용 API. 채점·논공 집계는 이 장부를 읽지 않는다.
 function record(row, opts) {
   ledger.append('core_ledger', Object.assign({ id: crypto.randomUUID(), created_at: new Date().toISOString() }, row), opts);
+}
+
+// 장기 몫 '자동 적립 가상가' 기록(지령 046 B — 3월 비교용, 멱등).
+// long_shadow_dates에 해당하는 날이면 그 달 몫(monthly_plan)의 종목별 시세를 state
+// 'long_shadow'에 저장한다. 아침 루틴 시점 시세 = 전 거래일 종가 근사(장 전) — 기록에 명기.
+// 화면 표시는 하지 않는다(지령 046 B — 보기 추가 없음). quarter-report가 3월에 읽는다.
+function recordLongShadow(date, quoteFn, opts) {
+  const c = config(opts);
+  const dates = Array.isArray(c.long_shadow_dates) ? c.long_shadow_dates : [];
+  if (!dates.includes(date)) return { recorded: false };
+  const cur = state.read('long_shadow', opts) || { entries: [] };
+  const plan = (c.monthly_plan || {})[date.slice(0, 7)] || {};
+  let added = 0;
+  for (const [sym, qty] of Object.entries(plan)) {
+    if (cur.entries.some((e) => e.date === date && e.symbol === sym)) continue; // 멱등
+    let price = null;
+    try { price = quoteFn(sym).price; } catch (e) { /* 시세 없음 — 다음 틱 재시도(기록 생략) */ }
+    if (typeof price !== 'number' || !Number.isFinite(price)) continue;
+    cur.entries.push({
+      date, symbol: sym, price, virtual_qty: qty,
+      note: '아침 시세(전 거래일 종가 근사) — 자동 적립 가상가(지령 046 B)',
+    });
+    added++;
+  }
+  if (added > 0) state.write('long_shadow', cur, Object.assign({ message: `state: 장기 몫 가상 적립 기록(${date})` }, opts));
+  return { recorded: added > 0, added };
 }
 
 // 코어 출사표 초안(지령 031 B2 — 12/15 분기 결정: 혼합 50/50. 예산은 config 정본 —
@@ -102,4 +129,4 @@ function draftPlan(inp, opts) {
   return { lines, draft };
 }
 
-module.exports = { config, adviceLine, draftPlan, record, DEFAULTS };
+module.exports = { config, adviceLine, draftPlan, record, recordLongShadow, DEFAULTS };

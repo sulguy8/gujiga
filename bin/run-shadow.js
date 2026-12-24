@@ -36,9 +36,14 @@ async function buildProviders() {
   }
   // 관심 성 시세(지령 037 B2): 가격대 있는 활성 관심 성만(접힌 archived 제외, 상한 6) —
   // /game·근접 판정용 캐시가 보유 성만 담겨 '시세 없음'이 뜨던 문제의 수술점. 조회 전용.
+  // 장기 칸 종목(지령 046 — 군사 지적 046-1): long_units 종목은 길목(entry_high) 없어도
+  // 수집하고, 상한 6에 밀리지 않게 앞에 배치 — 가상 적립일(01-05 등) 시세 결측 방지.
+  let longSyms = [];
+  try { longSyms = Object.keys(require('../src/core_plan').config({}).long_units || {}); } catch (e) { /* 설정 없음 */ }
   const watchAllSyms = (state.read('watchlist', {}) || [])
-    .filter((w) => w.symbol && w.status !== 'archived' && (w.entry_high != null || w.symbol === '069500'))
-    .map((w) => w.symbol).filter((s) => !(s in quotes));
+    .filter((w) => w.symbol && w.status !== 'archived' && (w.entry_high != null || w.symbol === '069500' || longSyms.includes(w.symbol)))
+    .map((w) => w.symbol).filter((s) => !(s in quotes))
+    .sort((a, b) => (longSyms.includes(b) ? 1 : 0) - (longSyms.includes(a) ? 1 : 0));
   const watchSyms = watchAllSyms.slice(0, 6);
   if (watchAllSyms.length > watchSyms.length) {
     console.log(`[shadow] 관심 성 시세 상한(6) 초과 — ${watchAllSyms.length - watchSyms.length}개 수집 생략: ${watchAllSyms.slice(6).join(',')}`);

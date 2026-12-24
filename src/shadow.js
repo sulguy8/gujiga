@@ -33,6 +33,7 @@ const dart = require('./dart');
 const preclose = require('./preclose');
 const gunshi = require('./gunshi');
 const market = require('./market');
+const corePlan = require('./core_plan'); // 장기 몫 가상 적립 기록(지령 046 B — 설정·장부 모듈)
 const notify = require('./notify');
 const benchmark = require('./benchmark');
 const kodexBand = require('./kodex_band');
@@ -1013,6 +1014,13 @@ async function runOnce(opts) {
   const log = readLog(dataDir, 'shadow_job_log');
   const openMin = toMin(calendar.openTime(date, opts));
   const closeMin = toMin(calendar.closeTime(date, opts));
+
+  // 장기 몫 가상 적립(지령 046 B — 군사 지적 046-2 반영): 스냅샷 완료 기록과 '독립'으로
+  // 매 틱 멱등 시도 — 지정일(long_shadow_dates)이 아니면 즉시 반환(시세 호출 0), 지정일엔
+  // 미기록 종목만 시세를 시도하므로 부분 실패(한 종목 시세 없음)도 당일 내 재시도된다.
+  if (opts.providers && opts.providers.quote) {
+    try { corePlan.recordLongShadow(date, (s) => opts.providers.quote(s), opts); } catch (e) { /* 실패는 다음 틱 */ }
+  }
 
   // 08:30 계좌 스냅샷 + 기준선 적립 + 입금 감지(출사표 002)
   // 실연결(군주 승인 2026-11-26) 후 조회 실패 대비: 09:30까지는 완료 기록을 미루고
