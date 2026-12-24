@@ -33,6 +33,7 @@ const dart = require('./dart');
 const preclose = require('./preclose');
 const gunshi = require('./gunshi');
 const market = require('./market');
+const corePlan = require('./core_plan'); // 장기 몫 가상 적립 기록(지령 046 B — 설정·장부 모듈)
 const notify = require('./notify');
 const benchmark = require('./benchmark');
 const kodexBand = require('./kodex_band');
@@ -215,6 +216,13 @@ async function runSnapshot(date, opts) {
       errors.push(acct);
     }
   }
+  // 장기 몫 가상 적립(지령 046 B): 지정일(long_shadow_dates)이면 그 달 몫의 시세를 기록 —
+  // 멱등(core_plan이 중복 생략), 실패는 스냅샷을 막지 않는다. core_plan은 설정·장부 모듈.
+  try {
+    if (opts.providers && opts.providers.quote) {
+      corePlan.recordLongShadow(date, (s) => opts.providers.quote(s), opts);
+    }
+  } catch (e) { /* 가상가 기록 실패 — 다음 틱 재시도 */ }
   return { errors };
 }
 

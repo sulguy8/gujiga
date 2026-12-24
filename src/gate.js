@@ -33,8 +33,10 @@ const { kstParts } = require('./kst');
 const corePlan = require('./core_plan'); // 설정·장부 모듈(판단·주문 경로 없음) — 4칸 한도 읽기(지령 045)
 
 const DEFAULT_GATE_CONFIG = path.join(__dirname, '..', 'config', 'gate.json');
-// 4칸 구조(지령 045): 코어 종목(실전 KODEX 200)만 장기/흐름 칸 분리 한도를 적용한다.
-const CORE_SYMBOL = '069500';
+// 4칸 구조(지령 045·046): 장기 칸 종목(실전 한정) — KODEX 200 + TIGER 미국S&P500(12/24 군주
+// "한국·미국 2개를 섞자"). 이 종목들만 장기/흐름 칸 분리 한도를 적용한다.
+const LONG_SYMBOLS = ['069500', '360750'];
+const CORE_SYMBOL = '069500'; // 장기 칸 전용 한도(long_cap_won 30만)는 KODEX만 — 360750은 기존 종목당 한도 안(지령 046 D)
 // 장기 칸 출사표 판별 — request_id 접두어 core-long- 또는 slot='long'(지령 045 A2).
 function isLongSlotDraft(d) {
   return d.slot === 'long' || /^core-long-/.test(String(d.request_id || ''));
@@ -44,7 +46,7 @@ function isLongSlotDraft(d) {
 // 구멍을 막는다(위장은 무시 → flow 취급·감시 유지). 정찰대(order_type scout)는 scout 칸.
 function slotOf(d) {
   if (isLongSlotDraft(d)) {
-    return (d.account_type === 'real' && d.symbol === CORE_SYMBOL) ? 'long' : undefined;
+    return (d.account_type === 'real' && LONG_SYMBOLS.includes(d.symbol)) ? 'long' : undefined;
   }
   if (d.order_type === 'scout' || d.slot === 'scout') return 'scout';
   if (d.slot === 'flow') return 'flow';
@@ -301,6 +303,8 @@ async function runChecks(draft, env, api, opts) {
   // 군량: 매수 후 남을 현금 — '실전'은 guard에 cash_floor_won(지령 045 A3, 4칸 구조의
   // 현금 하한)이 있으면 절대액(주문 뒤 현금 ≥ 하한)으로 판정. 모의는 기존 비율(30%) 유지
   // (군사 지적 045 — 4칸은 실전 원금 구조라 모의까지 완화하지 않는다).
+  // ※ 지령 046 A(수습 원칙): 운영 guard에는 cash_floor_won을 '설정하지 않는다' — 2027년 3월
+  //   분기 회의 심사까지 기존 ration30 유지. 아래 절대액 분기는 기능만 보존(설정 시 동작).
   const useFloor = env === 'real' && typeof g.cash_floor_won === 'number' && Number.isFinite(g.cash_floor_won);
   if (!balance) {
     try {
@@ -329,8 +333,12 @@ async function runChecks(draft, env, api, opts) {
   // 상관 0.7: 보유 종목과 최근 60거래일 일간 수익률 피어슨(지시4)
   // 일봉은 당일 캐시(지령 020 d — 상관 검사가 주문마다 KIS를 N+1회 불러 주문 응답을 수 초씩
   // 늦추던 것 방지. 일봉은 하루 안에 안 변하므로 (환경|심볼|날짜) 키 메모리 캐시).
+  // 장기 칸 면제(지령 046 D): 장기 칸 출사표와 '장기 칸 보유'끼리는 상관 0.7 검사를 건너뛴다 —
+  // 장기 칸은 지수 분산 목적(KODEX+미국S&P500)이라 고상관이 전제이고, 흐름 칸 보유와는 그대로 검사.
+  const draftIsLong = slotOf(draft) === 'long';
   const positions = (state.read('positions', opts) || [])
-    .filter((p) => p.status === 'open' && p.account_type === draft.account_type && p.symbol !== draft.symbol);
+    .filter((p) => p.status === 'open' && p.account_type === draft.account_type && p.symbol !== draft.symbol)
+    .filter((p) => !(draftIsLong && p.slot === 'long'));
   if (positions.length > 0) {
     const candleCached = async (symbol) => {
       const key = `${paths.resolveDataDir(opts)}|${env}|${symbol}|${today}`; // dataDir 포함 — 환경 간 오염 방지
@@ -375,14 +383,18 @@ async function runChecks(draft, env, api, opts) {
     // 칸별 한도(지령 045 A2 — 4칸 구조, 실전 코어 종목에 한해): 장기 칸(core-long 접두
     // request_id 또는 slot='long')은 장기 칸 보유끼리만 합산해 long_cap_won(기본 300,000),
     // 흐름 칸은 비장기 보유끼리만 기존 관직 한도로 — 서로 잠식하지 않는다.
-    if (draft.symbol === CORE_SYMBOL) {
+    if (LONG_SYMBOLS.includes(draft.symbol)) {
       const coreCfg = corePlan.config(opts);
-      const longCap = (typeof coreCfg.long_cap_won === 'number' && coreCfg.long_cap_won > 0) ? coreCfg.long_cap_won : 300000;
+      // 장기 칸 한도: KODEX는 전용 30만(long_cap_won), 360750은 기존 종목당 한도 안(5주 약
+      // 12.2만 ≤ 20만 — 지령 046 D '변경 불필요')이라 관직 한도를 그대로 쓴다.
+      const longCap = draft.symbol === CORE_SYMBOL
+        ? ((typeof coreCfg.long_cap_won === 'number' && coreCfg.long_cap_won > 0) ? coreCfg.long_cap_won : 300000)
+        : limits.perStockLimitWon;
       const same = mine.filter((p) => p.symbol === draft.symbol);
       const longAmt = same.filter((p) => p.slot === 'long').reduce((s, p) => s + p.qty * p.avg_price, 0);
       const flowAmt = same.filter((p) => p.slot !== 'long').reduce((s, p) => s + p.qty * p.avg_price, 0);
       if (isLongSlotDraft(draft)) {
-        if (longAmt + amount > longCap) {
+        if (longCap != null && longAmt + amount > longCap) { // null = 승상 재량(기존 per_stock과 동일 의미)
           return { reason: 'nation_limit', detail: { kind: 'long_slot', have: longAmt, add: amount, limit: longCap } };
         }
       } else if (limits.perStockLimitWon != null && flowAmt + amount > limits.perStockLimitWon) {

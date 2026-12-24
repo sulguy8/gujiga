@@ -238,7 +238,15 @@ function renderGame(opts, query) {
       const pct = c != null && goal > 0 ? Math.max(0, Math.min(100, (c / goal) * 100)) : 0;
       return `<div class="srow"><span class="sl">${label} ${S[k] || 0}%</span><div class="sbar"><i style="width:${pct.toFixed(0)}%"></i></div><span class="sv">${c != null ? won(c) : '정보 없음'} / ${won(goal)}</span></div>`;
     }).join('');
-    slotsHtml = `<div class="slots4"><h2>4칸 (목표 대비 현재)</h2>${rows}<div class="row dim">군량은 최신 스냅샷 현금 기준(근사) · 기준 원금 ${won(g.core.base_won)}원</div></div>`;
+    // 장기 칸 구성(지령 046 D): 두 종목(KODEX·미국S&P500) 구분 한 줄 — 보유 주수/목표 주수
+    const lu = g.core.long_units || {};
+    const longDetail = Object.keys(lu).length
+      ? `<div class="row dim">장기 구성: ${Object.entries(lu).map(([sym, goalQty]) => {
+        const heldQty = realOpen.filter((p) => p.slot === 'long' && p.symbol === sym).reduce((s, p) => s + p.qty, 0);
+        return `${esc(symbols.nameOf(sym, opts) || sym)} ${heldQty}/${goalQty}주`;
+      }).join(' · ')}</div>`
+      : '';
+    slotsHtml = `<div class="slots4"><h2>4칸 (목표 대비 현재)</h2>${rows}${longDetail}<div class="row dim">군량은 최신 스냅샷 현금 기준(근사) · 기준 원금 ${won(g.core.base_won)}원</div></div>`;
   }
 
   // --- 관심 성(안개) ---
