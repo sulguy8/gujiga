@@ -28,6 +28,7 @@ const council = require('./council');
 const probation = require('./probation');
 const vanguardPolicy = require('./vanguard_policy');
 const corePlan = require('./core_plan');
+const calendar = require('./market_calendar'); // 4칸 체계(지령 047) — 첫 거래일·경과 거래일 판정
 const advisorCorps = require('./advisor_corps');
 const orderDraftMod = require('./order_draft');
 
@@ -291,9 +292,79 @@ async function morningCouncil(opts) {
   }
   L.push(`${action} 모드 ${mode} · 날씨 ${WEATHER_KO[j.weather]}`);
   L.push(`재진입 신호등 ${onN}/6 → ${STAGE_KO[j.stage]}`);
-  // 코어 몫(지령 027 C / 031 B2): mode가 off가 아니면 별도 줄 + 출사표 초안(가격대 안·2분할).
-  // 초안은 core_ledger에 기록(장부 분리) — 주문은 군주 '실행' 뒤에만.
-  const coreLine = corePlan.adviceLine(onN, opts);
+  // ---- 4칸 체계(지령 047 — 12/24 군주 결정이 '코어 혼합 50/50'을 대체) ----
+  // 전부 숫자 판정(AI 0회)·주문 함수 호출 0. slots 설정이 없으면 기존 코어 줄로 폴백(하위 호환).
+  const coreCfg4 = corePlan.config(opts);
+  if (coreCfg4.slots) {
+    try {
+      // 지난 달 미완 몫 건너뜀 기록(이월 없음 — 멱등: 이미 기록되면 added 0)
+      try { corePlan.recordMonthlySkips(collected.date, opts); } catch (e) { /* 기록 실패는 군의를 막지 않는다 */ }
+      // 시세 맵(조회 전용 — 보유·장기 종목)
+      const qmap = {};
+      const symsForQ = new Set([...positions.map((p) => p.symbol), ...Object.keys(coreCfg4.long_units || {})]);
+      for (const sym of symsForQ) {
+        try { qmap[sym] = opts.providers.quote(sym).price; } catch (e) { /* 결측 — 평단 폴백 */ }
+      }
+      // 등애: 4칸 한 줄(spec 형식 — 병력 줄 아래). cash는 당일 아침 스냅샷(근사).
+      const snapRows = (function readSnaps() {
+        try {
+          const d0 = paths.ledgerDir(paths.resolveDataDir(opts), 'daily_account_snapshot');
+          if (!fs.existsSync(d0)) return [];
+          return fs.readdirSync(d0).sort().flatMap((f0) => fs.readFileSync(path.join(d0, f0), 'utf8').split('\n').filter(Boolean).map((l0) => JSON.parse(l0)));
+        } catch (e) { return []; }
+      })().filter((r) => r.account_type === 'real');
+      const cash0 = snapRows.length ? snapRows[snapRows.length - 1].start_cash : null;
+      const ratios = corePlan.slotRatios({ positions, quotes: qmap, cash: cash0 });
+      const longQty = positions.filter((p) => p.account_type === 'real' && p.slot === 'long').reduce((s, p) => s + p.qty, 0);
+      L.push(`4칸: 장기 ${longQty}주(${Math.round(ratios.value.long).toLocaleString('en-US')}원, ${ratios.pct.long}%) / 흐름 ${ratios.pct.flow}% / 정찰 ${ratios.pct.scout}% / 현금 ${ratios.pct.cash}% (목표 50/30/10/10)`);
+      // 등애 되맞춤 건의: 매달 첫 거래일에만(범위 이탈 칸·금액 — 매도·매수 모두 군주 '실행')
+      const isFirstTradingDay = (function () {
+        const m0 = collected.date.slice(0, 7);
+        for (let d0 = 1; d0 <= 31; d0++) {
+          const ds0 = `${m0}-${String(d0).padStart(2, '0')}`;
+          if (calendar.isTradingDay(ds0, opts)) return ds0 === collected.date;
+        }
+        return false;
+      })();
+      const filling = collected.date <= '2027-02-28'; // 장기 채우는 기간(~2027-02 말)
+      const advice = corePlan.rebalanceAdvice(ratios, { filling });
+      const fillingNote = advice.find((a) => a.state === 'filling');
+      if (fillingNote) L.push('등애: 장기 칸 채우는 중(~2027-02 말) - 되맞춤 건의 없음');
+      if (isFirstTradingDay) {
+        for (const a of advice.filter((x) => x.state === 'under' || x.state === 'over')) {
+          L.push(`[결정] 등애 되맞춤 건의: ${a.slot} 칸 ${a.state === 'under' ? '늘림' : '줄임'} 약 ${a.diffWon.toLocaleString('en-US')}원 (${a.note}) - 군주 '실행' 필요`);
+        }
+      }
+      // 조운 한 줄: 장기 보유·평손·재난선 거리·이번 달 몫 상태
+      const elapsed = (function () {
+        const m0 = collected.date.slice(0, 7);
+        let n0 = 0;
+        for (let d0 = 1; d0 <= 31; d0++) {
+          const ds0 = `${m0}-${String(d0).padStart(2, '0')}`;
+          if (ds0 > collected.date) break;
+          if (calendar.isTradingDay(ds0, opts)) n0++;
+        }
+        return n0;
+      })();
+      const jl = corePlan.jounLine(collected.date, { positions, quotes: qmap, tradingDaysElapsed: elapsed }, opts);
+      if (jl) L.push(jl);
+      // 장기 몫 출사표(결정 항목): 종목별 20일선·급락·월말 안전판 판정 — 일봉은 조회 전용 공급자
+      if (opts.providers.dailyBars) {
+        const remain = corePlan.remainingMonthlyPlan(collected.date.slice(0, 7), opts);
+        const closesBySymbol = {};
+        for (const sym of Object.keys(remain)) {
+          try {
+            const bars = await opts.providers.dailyBars(sym);
+            closesBySymbol[sym] = (bars || []).map((b) => b.close);
+          } catch (e) { /* 결측 — 그 종목 판정 생략(표본 부족 처리) */ }
+        }
+        const sortie = corePlan.longSortieDrafts(collected.date, closesBySymbol, opts);
+        for (const ln of sortie.lines) L.push(ln);
+      }
+    } catch (e) { logGunshi('four_slot_fail', 'counsel', { error: String(e.message || '').slice(0, 120) }, opts); }
+  }
+  // 코어 몫(지령 027 C / 031 B2): 혼합 50/50 설정(slots 없음)일 때만 — 047로 대체됨(하위 호환 유지).
+  const coreLine = coreCfg4.slots ? null : corePlan.adviceLine(onN, opts);
   if (coreLine) {
     L.push(coreLine);
     try {

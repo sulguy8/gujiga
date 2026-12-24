@@ -634,10 +634,20 @@ async function buildCouncilAgendas(date, opts) {
     const price = quoteOf(w.symbol);
     if (price == null) continue;
     if (price < w.entry_low * 0.97 || price > w.entry_high * 1.03) continue;
+    // 등애 군량 입력(지령 047 B): 매수 뒤 현금 비중(1주 매수 가정 — 상단가 기준·근사).
+    // 최신 실전 스냅샷(현금·총평가) 기반, 공급 실패면 ration 생략(등애는 '해당 없음').
+    let ration;
+    try {
+      const snaps = readLog(dataDir, 'daily_account_snapshot').filter((r) => r.account_type === 'real');
+      const sn = snaps.length ? snaps[snaps.length - 1] : null;
+      if (sn && typeof sn.start_cash === 'number' && typeof sn.start_total_eval === 'number' && sn.start_total_eval > 0) {
+        ration = { cashAfterPct: Math.round(((sn.start_cash - w.entry_high) / sn.start_total_eval) * 1000) / 10, note: '1주 가정(상단가)·아침 스냅샷 근사' };
+      }
+    } catch (e) { /* 생략 */ }
     agendas.push({
       id: `AG-${date}-${w.symbol}-entry`, date, ticker: w.symbol, name: w.name || null,
       agenda_type: 'entry',
-      inputs: { captiveToday, bars: await getBars(w.symbol) },
+      inputs: Object.assign({ captiveToday, bars: await getBars(w.symbol) }, ration ? { ration } : {}),
     });
     entries++;
   }
