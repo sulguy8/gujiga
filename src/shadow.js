@@ -441,7 +441,7 @@ async function watchRetreats(date, opts) {
       account_type: p.account_type, symbol: p.symbol, trade_date: date,
       pnl: Math.round((fill.avgFill - p.avg_price) * p.qty),
       hypothesis_ids: p.hypothesis_ids || [],
-      wall_deadline_respected: date <= p.deadline,
+      wall_deadline_respected: p.deadline == null ? true : date <= p.deadline, // 기한 없음(장기 칸 등) = 미이행 아님(지령 045)
       violation_count: 0,
       close_key: fill.odno, // 멱등 키 = 주문번호
       shadow: true, // 그림자: 기록만(captive 미반영)
@@ -493,6 +493,10 @@ async function watchRealRetreats(date, opts) {
   let changed = false;
   for (const p of positions) {
     if (p.status !== 'open' || p.account_type !== 'real') continue;
+    // 장기 칸(지령 045 — 군사 지적 4): 매도 체결 매칭은 symbol 기준이라, 같은 종목의
+    // 흐름 칸 매도가 장기 칸 1주까지 닫아버릴 수 있다 — 장기 칸은 외부 매도 인지 제외
+    // (장기 칸 매도는 군주 결정 — 수동 정리).
+    if (p.slot === 'long') continue;
     const fill = fillsRows.find((f) => f.symbol && f.symbol === p.symbol && f.side === 'sell' && f.remain === 0 && f.filled >= p.qty);
     if (!fill) continue;
     const isFlag = p.target_price != null && fill.avgFill >= p.target_price * 0.995; // 깃발가(±0.5%) 매도 = Aside 상시 주문
@@ -504,7 +508,7 @@ async function watchRealRetreats(date, opts) {
       account_type: 'real', symbol: p.symbol, trade_date: date,
       pnl: Math.round((fill.avgFill - p.avg_price) * p.qty),
       hypothesis_ids: p.hypothesis_ids || [],
-      wall_deadline_respected: date <= p.deadline,
+      wall_deadline_respected: p.deadline == null ? true : date <= p.deadline, // 기한 없음(장기 칸 등) = 미이행 아님(지령 045)
       violation_count: 0,
       close_key: `real:${fill.odno}`, // 모의와 주문번호 공간 겹침 방지(군사 권고 6)
       shadow: true, // 기록만 — 실전 captive 반영은 군주 확인 흐름(기존 원칙 유지)
@@ -607,6 +611,7 @@ async function buildCouncilAgendas(date, opts) {
   };
 
   for (const p of (state.read('positions', opts) || []).filter((x) => x.status === 'open')) {
+    if (p.slot === 'long') continue; // 장기 칸(지령 045 B1): 성벽·깃발·기한 판정 없음(재난선만 — 군주 몫)
     if (p.stop_price == null) continue;
     const price = quoteOf(p.symbol);
     if (price == null) continue;
@@ -904,6 +909,7 @@ async function watchSorties(date, opts) {
           target_price: base.target_price != null ? base.target_price : null,
           deadline: base.deadline || null,
           hypothesis_ids: base.hypothesis_ids || null,
+          slot: base.slot || undefined, // 칸 표시 이어받기(지령 045)
           status: 'filled', block_reason: null, broker_order_no: f.odno,
           filled_at: new Date().toISOString(), created_at: new Date().toISOString(),
           source: 'sortie_watch',
@@ -933,10 +939,16 @@ async function watchSorties(date, opts) {
           id: crypto.randomUUID(), account_type: acctType,
           nation: base.nation || null, symbol: f.symbol || base.symbol,
           qty: f.filled, avg_price: f.avgFill != null ? f.avgFill : base.price,
-          stop_price: base.stop_price != null ? base.stop_price : null,
-          target_price: base.target_price != null ? base.target_price : null,
-          deadline: base.deadline || null, hypothesis_ids: base.hypothesis_ids || [],
+          // 장기 칸(지령 045 — 군사 지적 2): 성벽·깃발·기한을 포지션에 부여하지 않는다 —
+          // stop_judgment(이탈 자동 매도 초안)·척후 성벽 경보·마감 전 경고가 장기 칸을
+          // 건드리지 못하게 원천 차단. 대신 재난선(체결가 -30%)을 표시용으로 기록.
+          stop_price: base.slot === 'long' ? null : (base.stop_price != null ? base.stop_price : null),
+          target_price: base.slot === 'long' ? null : (base.target_price != null ? base.target_price : null),
+          deadline: base.slot === 'long' ? null : (base.deadline || null),
+          disaster_price: base.slot === 'long' ? Math.round((f.avgFill != null ? f.avgFill : base.price) * 0.7) : undefined,
+          hypothesis_ids: base.hypothesis_ids || [],
           corps: base.corps || undefined, corps_unit: base.corps ? (base.draft_id || f.odno) : undefined, // 부대 귀속(지령 031)
+          slot: base.slot || undefined, // 칸 귀속(지령 045 — 장기 칸 체결은 성벽·기한 판정 제외 대상)
           status: 'open', opened_at: new Date().toISOString(), broker_order_no: f.odno,
         });
         posChanged = true;
@@ -956,6 +968,7 @@ async function closeExpiredPositions(date, opts) {
   const positions = state.read('positions', opts) || [];
   let changed = false;
   for (const p of positions) {
+    if (p.slot === 'long') continue; // 장기 칸(지령 045 B1): 기한 없음 — 만료 판정 대상 아님
     if (p.status !== 'open' || !p.deadline || p.deadline >= date) continue;
     let price = p.avg_price;
     try {
@@ -1294,4 +1307,4 @@ async function runOnce(opts) {
   return { trading: true, date, ran, missed };
 }
 
-module.exports = { runOnce, updateSoxWindow, compareWithAside, watchSorties, watchRealRetreats, runSnapshot, syncSignal1FromAside, buildCouncilAgendas, checkPositionBalanceMismatch, detectUnexplainedFlow, settleDate, JOBS };
+module.exports = { runOnce, updateSoxWindow, compareWithAside, watchSorties, watchRealRetreats, runSnapshot, syncSignal1FromAside, buildCouncilAgendas, closeExpiredPositions, checkPositionBalanceMismatch, detectUnexplainedFlow, settleDate, JOBS };

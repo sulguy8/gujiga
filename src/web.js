@@ -25,6 +25,23 @@ const councilScore = require('./council_score');
 const symbols = require('./symbols');
 const terms = require('./ui_terms');
 const webGame = require('./web_game'); // 게임 화면 1단계(지령 036 — 보기 전용)
+const state = require('./state'); // 4칸 막대(지령 045) — positions 읽기 전용
+
+// 최신 실전 아침 스냅샷(지령 045 — 군량 칸 현금 근사용, 읽기만)
+function latestRealSnapshot(opts) {
+  const d = paths2.ledgerDir(paths2.resolveDataDir(opts), 'daily_account_snapshot');
+  if (!fs.existsSync(d)) return null;
+  let last = null;
+  for (const f of fs.readdirSync(d).sort()) {
+    if (!f.endsWith('.jsonl')) continue;
+    for (const line of fs.readFileSync(path.join(d, f), 'utf8').split('\n')) {
+      if (!line.trim()) continue;
+      const r = JSON.parse(line);
+      if (r.account_type === 'real') last = r;
+    }
+  }
+  return last;
+}
 
 const DEFAULT_CONFIG_PATH = path.join(__dirname, '..', 'config', 'web.json');
 const LOOPBACK = '127.0.0.1';
@@ -98,6 +115,7 @@ function render(data, opts2, extras) {
   H.push('.band-red{background:#b3261e;color:#fff;padding:8px 16px;font-weight:bold}.band-amber{background:#9a6b00;color:#fff;padding:8px 16px}');
   H.push('.badge{display:inline-block;background:#1d5c2e;color:#fff;border-radius:4px;padding:2px 8px;font-size:12px;margin-left:8px}');
   H.push('.muted{color:var(--mutefg)}.num{font-variant-numeric:tabular-nums}.ration-warn{color:#9a6b00;font-weight:bold}');
+  H.push('.s4bar{display:inline-block;width:46px;height:6px;margin-left:6px;background:var(--mute);border-radius:3px;overflow:hidden;vertical-align:middle}.s4bar i{display:block;height:100%;background:#3b6fb6}');
   H.push('</style></head><body>');
 
   // 띠: 복수 출병 금지(포로 발생일) — 보안·경고 문구는 줄이지 않는다
@@ -138,6 +156,16 @@ function render(data, opts2, extras) {
       : '<span class="chip">정찰대 꺼짐(분기 회의 승인 대기)</span>');
   }
   H.push('</div>');
+
+  // 2-1) 4칸 막대(지령 045 B3): 목표 대비 현재 한 줄 — 군량은 아침 스냅샷 현금(근사)
+  if (extras.slots4) {
+    const cells = extras.slots4.rows.map(([label, pct, cur]) => {
+      const goal = Math.round(extras.slots4.base * (pct || 0) / 100);
+      const fill = cur != null && goal > 0 ? Math.max(0, Math.min(100, (cur / goal) * 100)) : 0;
+      return `<span class="chip">${esc(label)} ${pct}% <span class="num">${cur != null ? won(cur) : '정보 없음'}/${won(goal)}</span><span class="s4bar"><i style="width:${fill.toFixed(0)}%"></i></span></span>`;
+    }).join('');
+    H.push(`<div class="chips">4칸 ${cells}</div>`);
+  }
 
   // 3) 삼국 정립(나라 카드 3장) — 데이터는 extras.nations(렌더 호출부에서 computeLedger)
   if (extras.nations) {
@@ -325,6 +353,26 @@ async function homeExtras(opts) {
     const today = (opts && opts.today) || new Date().toISOString().slice(0, 10);
     extras.scout = scoutCorps.budget(today, opts);
   } catch (e) { /* 정찰 장부 없음 — 칩 생략 */ }
+  try { // 4칸 막대(지령 045 B3): 목표(비중×원금) 대비 현재 — 장기/흐름/척후는 실전 포지션 slot별, 군량은 스냅샷 현금(근사)
+    const corePlan = require('./core_plan');
+    const cc = corePlan.config(opts);
+    if (cc.slots && typeof cc.base_won === 'number') {
+      const qc = board.quotesCache(opts);
+      const quotes = (qc && qc.quotes) || {};
+      const open = (state.read('positions', opts) || []).filter((p) => p.status === 'open' && p.account_type === 'real');
+      const evalOf = (p) => p.qty * (quotes[p.symbol] != null ? quotes[p.symbol] : p.avg_price);
+      const snap = latestRealSnapshot(opts);
+      extras.slots4 = {
+        base: cc.base_won,
+        rows: [
+          ['장기', cc.slots.long, open.filter((p) => p.slot === 'long').reduce((s, p) => s + evalOf(p), 0)],
+          ['흐름', cc.slots.flow, open.filter((p) => p.slot !== 'long' && p.slot !== 'scout').reduce((s, p) => s + evalOf(p), 0)],
+          ['척후', cc.slots.scout, open.filter((p) => p.slot === 'scout').reduce((s, p) => s + evalOf(p), 0)],
+          ['군량', cc.slots.cash, snap && typeof snap.start_cash === 'number' ? snap.start_cash : null],
+        ],
+      };
+    }
+  } catch (e) { /* 설정·장부 없음 — 줄 생략 */ }
   return extras;
 }
 

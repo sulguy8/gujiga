@@ -65,7 +65,8 @@ test('명단(지령 033): 정식 13인 — 주유·여몽 승격, 견습 없음'
   assert.ok(council.ADVISORS_PROMOTED.includes('허유'));
   assert.ok(council.ADVISORS_PROMOTED.includes('주유'), '주유 정식(지령 033)');
   assert.ok(council.ADVISORS_PROMOTED.includes('여몽'), '여몽 정식(지령 033)');
-  assert.equal(council.ADVISORS_APPRENTICE.length, 0, '견습 없음');
+  // 지령 045(군주 12/24, 동결 예외 4번째): 견습 조운·등애 합류 — 명단은 config/strategist.json
+  assert.deepEqual([...council.ADVISORS_APPRENTICE].sort(), ['등애', '조운'], '견습 2인(조운·등애)');
   // 정식 13인 = 규칙3 + AI4 + 승격6(사마의·서서·장료·허유·주유·여몽)
   assert.equal(council.ADVISORS_RULE.length + council.ADVISORS_AI.length + council.ADVISORS_PROMOTED.length, 13);
 });

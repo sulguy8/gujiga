@@ -77,9 +77,9 @@ test('서버: 좌석 반지름 주입·배너 우하단·하늘(검정 금지·�
   });
   try {
     const h = (await get('/game')).body;
-    // A3: 13석 반지름 주입(219px — 스캔값), 판 크기 inline
-    assert.match(h, /--r:219px/, '좌석 반지름 주입');
-    assert.match(h, /style="width:548px;height:548px"/, '판 크기(2r+110)');
+    // A3: 좌석 반지름 주입(스캔값 — 지령 045 견습 2인 합류로 15석 r=259), 판 크기 inline
+    assert.match(h, /--r:259px/, '좌석 반지름 주입');
+    assert.match(h, /style="width:628px;height:628px"/, '판 크기(2r+110)');
     // A2: 배너 우하단 + 반투명
     assert.match(h, /#banner\{position:absolute;right:18px;bottom:14px/, '두루마리 우하단');
     assert.match(h, /rgba\(20,16,10,0\.72\)/, '반투명 배경');

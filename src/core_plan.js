@@ -24,7 +24,13 @@ function config(opts) {
   if (!cfg) {
     try { cfg = JSON.parse(fs.readFileSync(CONFIG_PATH, 'utf8')); } catch (e) { cfg = {}; }
   }
-  return Object.assign({}, DEFAULTS, cfg);
+  const c = Object.assign({}, DEFAULTS, cfg);
+  // 4칸 구조(지령 045 — 군주 결정 12/24): slots(목표 비중 %)가 있으면 장기 몫 예산을
+  // base_won×long%로 파생한다(명시 budget_won이 없을 때). 기존 budget_won 설정과 하위 호환.
+  if (c.slots && typeof c.slots.long === 'number' && typeof c.base_won === 'number' && !(cfg.budget_won > 0)) {
+    c.budget_won = Math.round(c.base_won * c.slots.long / 100);
+  }
+  return c;
 }
 
 const won = (n) => Number(n || 0).toLocaleString('ko-KR');

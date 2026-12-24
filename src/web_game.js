@@ -116,6 +116,11 @@ function gather(opts) {
     return ['chok', 'wi', 'o'].map((n) => ({ nation: n, realized: L[n].realized_pnl }))
       .sort((a, b) => b.realized - a.realized);
   });
+  safe('core', () => {
+    // 4칸 구조 설정(지령 045) — core_plan은 설정·장부 모듈(판단·주문 경로 없음, 읽기만)
+    const corePlan = require('./core_plan');
+    return corePlan.config(opts);
+  });
   return g;
 }
 
@@ -198,16 +203,43 @@ function renderGame(opts, query) {
     const tone = pnlPct == null ? 'flat' : pnlPct >= 0 ? 'gain' : 'loss';
     // 잔고 불일치 경고(지령 037 A3): 그림자 아침 대조가 켠 플래그 — 표시만, 자동 정정 없음
     const warn = p.balance_mismatch === true ? '<span class="badge badge-warn">잔고 불일치 - 정정 필요(자동 정정 없음)</span>' : '';
+    // 장기 칸(지령 045 B1): 성벽·깃발·기한 없음 — 재난선(원금 -30% 선)만 표시(판정은 군주 몫)
+    const isLong = p.slot === 'long';
+    const slotBadge = isLong ? '<span class="badge badge-long">장기 칸</span>' : '';
+    const wallRow = isLong
+      ? `<div class="row">장기 칸 — 성벽·깃발·기한 없음 · 재난선 ${p.disaster_price != null ? won(p.disaster_price) : '미지정'}</div>`
+      : `<div class="row">성벽 ${won(p.stop_price)}${wallPct != null ? ` (여유 ${num(wallPct)}%)` : ''} · 깃발 ${won(p.target_price)}${dday != null ? ` · 기한 D${dday >= 0 ? '-' + dday : '+' + (-dday)}` : ''}</div>`;
     return `<div class="card castle ${tone}">
       ${assetOrSvg(`castle_${p.symbol}.png`, SVG.castle(pnlPct == null ? '#6b7280' : pnlPct >= 0 ? '#2f8f5b' : '#c0453a'), 'castle-img', name)}
       <div class="castle-body">
-        <div class="t">${esc(name)} <span class="sub">${esc(p.symbol)} · ${p.account_type === 'real' ? '실전' : '모의'} ${esc(String(p.qty))}주</span>${warn}</div>
+        <div class="t">${esc(name)} <span class="sub">${esc(p.symbol)} · ${p.account_type === 'real' ? '실전' : '모의'} ${esc(String(p.qty))}주</span>${slotBadge}${warn}</div>
         <div class="row">현재 ${price != null ? won(price) : '시세 없음'} · 평단 ${won(p.avg_price)}${pnlPct != null ? ` · <b class="${tone}">${pnlPct >= 0 ? '+' : ''}${num(pnlPct)}%</b>` : ''}</div>
-        <div class="row">성벽 ${won(p.stop_price)}${wallPct != null ? ` (여유 ${num(wallPct)}%)` : ''} · 깃발 ${won(p.target_price)}${dday != null ? ` · 기한 D${dday >= 0 ? '-' + dday : '+' + (-dday)}` : ''}</div>
-        ${prog != null ? `<div class="bar"><i style="width:${num(prog, 0)}%"></i><span>깃발까지 ${num(prog, 0)}%</span></div>` : '<div class="row dim">진행 막대: 성벽·깃발·시세 필요</div>'}
+        ${wallRow}
+        ${isLong ? '' : prog != null ? `<div class="bar"><i style="width:${num(prog, 0)}%"></i><span>깃발까지 ${num(prog, 0)}%</span></div>` : '<div class="row dim">진행 막대: 성벽·깃발·시세 필요</div>'}
       </div>
     </div>`;
   }).join('') || '<div class="empty">출병 중인 성 없음(전군 본진 대기)</div>';
+
+  // --- 4칸 막대(지령 045 B3): 목표 대비 현재 — 장기/흐름/척후(실전 포지션 slot별 평가)·군량(최신 스냅샷 현금 근사) ---
+  let slotsHtml = '';
+  if (g.core && g.core.slots && typeof g.core.base_won === 'number') {
+    const S = g.core.slots;
+    const realOpen = (g.positions || []).filter((p) => p.account_type === 'real');
+    const evalOf = (p) => p.qty * (quotes[p.symbol] != null ? quotes[p.symbol] : p.avg_price);
+    const cur = {
+      long: realOpen.filter((p) => p.slot === 'long').reduce((s, p) => s + evalOf(p), 0),
+      flow: realOpen.filter((p) => p.slot !== 'long' && p.slot !== 'scout').reduce((s, p) => s + evalOf(p), 0),
+      scout: realOpen.filter((p) => p.slot === 'scout').reduce((s, p) => s + evalOf(p), 0),
+      cash: g.account && typeof g.account.start_cash === 'number' ? g.account.start_cash : null,
+    };
+    const rows = [['long', '장기'], ['flow', '흐름'], ['scout', '척후'], ['cash', '군량']].map(([k, label]) => {
+      const goal = Math.round(g.core.base_won * (S[k] || 0) / 100);
+      const c = cur[k];
+      const pct = c != null && goal > 0 ? Math.max(0, Math.min(100, (c / goal) * 100)) : 0;
+      return `<div class="srow"><span class="sl">${label} ${S[k] || 0}%</span><div class="sbar"><i style="width:${pct.toFixed(0)}%"></i></div><span class="sv">${c != null ? won(c) : '정보 없음'} / ${won(goal)}</span></div>`;
+    }).join('');
+    slotsHtml = `<div class="slots4"><h2>4칸 (목표 대비 현재)</h2>${rows}<div class="row dim">군량은 최신 스냅샷 현금 기준(근사) · 기준 원금 ${won(g.core.base_won)}원</div></div>`;
+  }
 
   // --- 관심 성(안개) ---
   // 접기(지령 037 B3): 청산·탈락 성(status 'archived')은 기본 숨김 — '전체 보기'(?all=1)로 펼침.
@@ -267,10 +299,22 @@ function renderGame(opts, query) {
   // 명부는 표시용 상수 — 판단 모듈(council.js) require 금지(동결 조건) 때문에 복사해 둔다.
   // council.js 명부가 바뀌면 여기도 맞출 것(승격·강등은 분기 회의 결정이라 잦지 않음).
   const FULL_13 = ['곽가', '노숙', '순욱', '법정', '육손', '장송', '가후', '사마의', '서서', '장료', '허유', '주유', '여몽'];
+  // 견습 명단(지령 045): config/strategist.json apprentices — 설정 파일 '읽기'만(판단 모듈 require 아님)
+  let apprentices = [];
+  const apprenticeRole = {};
+  try {
+    const sj = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'config', 'strategist.json'), 'utf8'));
+    if (Array.isArray(sj.apprentices)) {
+      for (const a of sj.apprentices) {
+        const nm = a && typeof a === 'object' ? a.name : a;
+        if (typeof nm === 'string' && nm) { apprentices.push(nm); if (a && a.role) apprenticeRole[nm] = a.role; }
+      }
+    }
+  } catch (e) { /* 설정 없음 — 견습 없음 */ }
   const ranks = g.ranks || {};
   const verdicts = g.verdicts || [];
   const vDate = verdicts.length ? verdicts[0].date : null;
-  const advisorsAll = [...new Set([...FULL_13, ...Object.keys(ranks), ...verdicts.map((v) => v.advisor)])]
+  const advisorsAll = [...new Set([...FULL_13, ...apprentices, ...Object.keys(ranks), ...verdicts.map((v) => v.advisor)])]
     .filter((a) => a !== '제갈량');
   const synth = verdicts.find((v) => v.advisor === '제갈량');
   const gro = (g.growth && g.growth.byAdvisor) || {};
@@ -300,9 +344,10 @@ function renderGame(opts, query) {
     const exp = typeof r.total_judged === 'number' ? r.total_judged : 0;
     const les = lessonsOf(a);
     const reviewWait = les.some((l) => l.status === 'review_wait');
-    return `<div class="seat" style="--a:${angle}deg; --r:${seatR}px" title="${esc(a)}${v ? ' — ' + esc(v.stance) + (v.rationale ? ': ' + esc(String(v.rationale).slice(0, 80)) : '') : ''}">
+    const isApp = apprentices.includes(a); // 견습(지령 045) — 표결 가중 0, 배지 표시
+    return `<div class="seat" style="--a:${angle}deg; --r:${seatR}px" title="${esc(a)}${isApp ? `(견습${apprenticeRole[a] ? ' — ' + esc(apprenticeRole[a]) : ''})` : ''}${v ? ' — ' + esc(v.stance) + (v.rationale ? ': ' + esc(String(v.rationale).slice(0, 80)) : '') : ''}">
       ${assetOrSvg(`advisor_${a}.png`, SVG.advisor, 'adv-img', a)}
-      <div class="adv-name">${esc(a)}${reviewWait ? '<span class="dot-review" title="심사 대기 교훈 있음"></span>' : ''}</div>
+      <div class="adv-name">${esc(a)}${isApp ? '<span class="badge-app">견습</span>' : ''}${reviewWait ? '<span class="dot-review" title="심사 대기 교훈 있음"></span>' : ''}</div>
       <div class="adv-stars" title="최근 10건 적중률 기반">${stars(r.recent10_hit_rate != null ? r.recent10_hit_rate : r.hit_rate)}</div>
       <div class="adv-exp" title="경험치(채점 수) · 적중률 · 교훈 수">경험 ${exp}${r.hit_rate != null ? ` · ${num(r.hit_rate, 0)}%` : ''}${les.length ? ` · 교훈 ${les.length}` : ''}</div>
       ${st ? `<div class="bubble ${cls}">${esc(st)}</div>` : '<div class="bubble st-none">-</div>'}
@@ -419,6 +464,14 @@ main{display:grid;grid-template-columns:2fr 1.4fr 1.2fr;gap:14px;padding:14px 18
 .badge{font-size:10px;border-radius:6px;padding:1px 6px;margin-left:6px;vertical-align:middle}
 .badge-warn{background:#5a2420;color:#ffb0a8;border:1px solid #8a3a33}
 .badge-draft{background:#4d3a1d;color:#e8c377}
+.badge-long{background:#1d3a4d;color:#8fc8ee;border:1px solid #2e5a78}
+.badge-app{display:inline-block;margin-left:3px;padding:0 3px;font-size:8px;line-height:12px;border-radius:3px;background:#3d3a24;color:#d8c87a;border:1px solid #5a5433;vertical-align:1px}
+.slots4{margin-bottom:12px}
+.slots4 .srow{display:flex;align-items:center;gap:8px;margin:4px 0;font-size:12px}
+.slots4 .sl{width:72px;color:#cbbfa5}
+.slots4 .sbar{flex:1;height:12px;background:#101722;border-radius:6px;overflow:hidden}
+.slots4 .sbar i{display:block;height:100%;background:linear-gradient(90deg,#3a6c4f,#caa65a);border-radius:6px}
+.slots4 .sv{min-width:150px;text-align:right;color:#9aa4b2;font-variant-numeric:tabular-nums}
 .badge-arch{background:#2a3140;color:#8d99ad}
 .table-round{position:relative;width:548px;height:548px;margin:6px auto;max-width:100%}
 .table-center{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);text-align:center;font-size:12px;color:var(--dim);width:120px}
@@ -450,7 +503,7 @@ footer{color:var(--dim);font-size:12px;padding:8px 18px 16px}
   <div id="banner"></div>
 </div>
 <main>
-  <section class="panel"><h2>출병 중인 성</h2>${posCards}
+  <section class="panel">${slotsHtml}<h2>출병 중인 성</h2>${posCards}
     <h2 style="margin-top:14px">관심 성 (안개)</h2>${watchCards}${watchFoot}</section>
   <section class="panel"><h2>책사 원탁</h2>${councilHtml}
     <h2 style="margin-top:14px">책사 성장</h2>${growthHtml}

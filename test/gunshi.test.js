@@ -433,7 +433,7 @@ test('편승4: 장중 insight 호출에 편승 — 같은 호출 응답으로 ho
     );
     assert.ok(d, 'insight 자체도 정상');
     const rowsC = readCouncil(s.dir);
-    assert.equal(rowsC.length, 11, 'hold: 정식 7+견습 3(사마의 포함)+제갈량');
+    assert.equal(rowsC.length, 12, 'hold: 정식 7+승격(사마의 등)+견습 조운(지령 045)+제갈량');
     assert.equal(rowsC.find((x) => x.advisor === '육손').stance, '회군', '장중 의견 반영(hold 안건 회군 유효)');
     const calls = rows(s.dir, 'strategist_log').filter((x) => x.type === 'call' && x.feature === 'insight');
     assert.equal(calls.length, 1, 'insight 호출 1회 공유');

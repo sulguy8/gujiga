@@ -30,7 +30,26 @@ const scoutCorps = require('./scout_corps');
 const advisorCorps = require('./advisor_corps');
 const { kstParts } = require('./kst');
 
+const corePlan = require('./core_plan'); // 설정·장부 모듈(판단·주문 경로 없음) — 4칸 한도 읽기(지령 045)
+
 const DEFAULT_GATE_CONFIG = path.join(__dirname, '..', 'config', 'gate.json');
+// 4칸 구조(지령 045): 코어 종목(실전 KODEX 200)만 장기/흐름 칸 분리 한도를 적용한다.
+const CORE_SYMBOL = '069500';
+// 장기 칸 출사표 판별 — request_id 접두어 core-long- 또는 slot='long'(지령 045 A2).
+function isLongSlotDraft(d) {
+  return d.slot === 'long' || /^core-long-/.test(String(d.request_id || ''));
+}
+// 장부에 기록할 칸(지령 045 — 군사 지적 1·5 반영): 'long'은 실전 코어 종목에서만 유효 —
+// 다른 종목·모의 주문이 slot='long'으로 위장해 성벽·기한 감시(shadow)에서 빠져나가는
+// 구멍을 막는다(위장은 무시 → flow 취급·감시 유지). 정찰대(order_type scout)는 scout 칸.
+function slotOf(d) {
+  if (isLongSlotDraft(d)) {
+    return (d.account_type === 'real' && d.symbol === CORE_SYMBOL) ? 'long' : undefined;
+  }
+  if (d.order_type === 'scout' || d.slot === 'scout') return 'scout';
+  if (d.slot === 'flow') return 'flow';
+  return undefined;
+}
 const SNAPSHOT_READY_MIN = 8 * 60 + 30; // 08:30 — 이후에만 첫 잔고로 스냅샷 보완
 const FILL_POLL_MS = 10000;  // 체결조회 간격(ARC-003 확정: 10초)
 const FILL_POLL_MAX = 60000; // 최대 1분
@@ -279,18 +298,27 @@ async function runChecks(draft, env, api, opts) {
   }
 
   // ⑥ 군령 3종(매수만 — REQ-015)
-  // 군량 30%: 매수 후 남을 현금 ÷ 총자산 ≥ 기준
+  // 군량: 매수 후 남을 현금 — '실전'은 guard에 cash_floor_won(지령 045 A3, 4칸 구조의
+  // 현금 하한)이 있으면 절대액(주문 뒤 현금 ≥ 하한)으로 판정. 모의는 기존 비율(30%) 유지
+  // (군사 지적 045 — 4칸은 실전 원금 구조라 모의까지 완화하지 않는다).
+  const useFloor = env === 'real' && typeof g.cash_floor_won === 'number' && Number.isFinite(g.cash_floor_won);
   if (!balance) {
     try {
       balance = await api.balance();
     } catch (e) {
-      return { reason: 'ration30', detail: { note: '잔고 조회 실패(안전 차단)' } };
+      return { reason: useFloor ? 'cash_floor' : 'ration30', detail: { note: '잔고 조회 실패(안전 차단)' } };
     }
   }
   const cashAfter = balance.cash - amount;
-  const ratio = balance.total > 0 ? cashAfter / balance.total : 0;
-  if (ratio < g.cash_ratio_min) {
-    return { reason: 'ration30', detail: { cash_after_pct: (ratio * 100).toFixed(2), min_pct: g.cash_ratio_min * 100 } };
+  if (useFloor) {
+    if (cashAfter < g.cash_floor_won) {
+      return { reason: 'cash_floor', detail: { cash_after: cashAfter, floor: g.cash_floor_won } };
+    }
+  } else {
+    const ratio = balance.total > 0 ? cashAfter / balance.total : 0;
+    if (ratio < g.cash_ratio_min) {
+      return { reason: 'ration30', detail: { cash_after_pct: (ratio * 100).toFixed(2), min_pct: g.cash_ratio_min * 100 } };
+    }
   }
 
   // 복수 매매: 당일 확정 손실(포로 발생)이 있으면 신규 매수 금지
@@ -344,9 +372,27 @@ async function runChecks(draft, env, api, opts) {
   if (env === 'real') {
     const limits = generalRank.getLimits(opts); // 상태 없으면 안전 기본 현령
     const mine = allPos.filter((p) => p.account_type === 'real');
-    const sameAmt = mine.filter((p) => p.symbol === draft.symbol).reduce((s, p) => s + p.qty * p.avg_price, 0);
-    if (limits.perStockLimitWon != null && sameAmt + amount > limits.perStockLimitWon) {
-      return { reason: 'nation_limit', detail: { kind: 'per_stock', have: sameAmt, add: amount, limit: limits.perStockLimitWon } };
+    // 칸별 한도(지령 045 A2 — 4칸 구조, 실전 코어 종목에 한해): 장기 칸(core-long 접두
+    // request_id 또는 slot='long')은 장기 칸 보유끼리만 합산해 long_cap_won(기본 300,000),
+    // 흐름 칸은 비장기 보유끼리만 기존 관직 한도로 — 서로 잠식하지 않는다.
+    if (draft.symbol === CORE_SYMBOL) {
+      const coreCfg = corePlan.config(opts);
+      const longCap = (typeof coreCfg.long_cap_won === 'number' && coreCfg.long_cap_won > 0) ? coreCfg.long_cap_won : 300000;
+      const same = mine.filter((p) => p.symbol === draft.symbol);
+      const longAmt = same.filter((p) => p.slot === 'long').reduce((s, p) => s + p.qty * p.avg_price, 0);
+      const flowAmt = same.filter((p) => p.slot !== 'long').reduce((s, p) => s + p.qty * p.avg_price, 0);
+      if (isLongSlotDraft(draft)) {
+        if (longAmt + amount > longCap) {
+          return { reason: 'nation_limit', detail: { kind: 'long_slot', have: longAmt, add: amount, limit: longCap } };
+        }
+      } else if (limits.perStockLimitWon != null && flowAmt + amount > limits.perStockLimitWon) {
+        return { reason: 'nation_limit', detail: { kind: 'per_stock', have: flowAmt, add: amount, limit: limits.perStockLimitWon } };
+      }
+    } else {
+      const sameAmt = mine.filter((p) => p.symbol === draft.symbol).reduce((s, p) => s + p.qty * p.avg_price, 0);
+      if (limits.perStockLimitWon != null && sameAmt + amount > limits.perStockLimitWon) {
+        return { reason: 'nation_limit', detail: { kind: 'per_stock', have: sameAmt, add: amount, limit: limits.perStockLimitWon } };
+      }
     }
     const symbols = new Set(mine.map((p) => p.symbol));
     if (limits.concurrentMax != null && !symbols.has(draft.symbol) && symbols.size >= limits.concurrentMax) {
@@ -457,6 +503,9 @@ async function submit(draft, opts) {
     deadline: draft.deadline || null,
     hypothesis_ids: Array.isArray(draft.hypothesis_ids) ? draft.hypothesis_ids : null,
     corps: typeof draft.corps === 'string' ? draft.corps : undefined, // 책사 부대 표시(지령 031 — 체결 배선 식별)
+    // 칸 표시(지령 045): 장기 칸 체결은 positions 복원 시 slot을 이어받는다(매복 체결 포함).
+    // long은 실전 코어 종목만 유효(slotOf — 위장 무효, 군사 지적 045)
+    slot: slotOf(draft),
     confirmed: draft.user_confirmed === true, reason: draft.reason || null,
     created_by: draft.created_by || null,
   };
