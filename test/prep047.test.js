@@ -81,7 +81,7 @@ test('A-3: 출사표 초안 — 조건일에 그 달 몫·지정가(호가 5원)
   } finally { rm(dir); }
 });
 
-test('A-4: 조건 없는 날은 초안 0, 월말 안전판일(01-25)에는 조건 없이도 월말 적립 초안', () => {
+test('A-4: 조건 없는 날 초안 0 · 월말 안전판은 그날(01-25)만 · 넘기면 다음 거래일에 skip(재상신 없음)', () => {
   const dir = makeTmpDir();
   try {
     const noTrig = { '069500': flatCloses(24, 82000).concat([85000]), '360750': flatCloses(24, 24400).concat([25500]) };
@@ -89,6 +89,33 @@ test('A-4: 조건 없는 날은 초안 0, 월말 안전판일(01-25)에는 조�
     const r = corePlan.longSortieDrafts('2027-01-25', noTrig, { dataDir: dir });
     assert.equal(r.drafts.length, 2);
     assert.ok(r.drafts.every((d) => d.trigger === 'month_end'));
+    assert.ok(r.lines.every((l) => /상책 오늘/.test(l)), '상중하책 표기(spec 145행)');
+    // 군주가 넘김(체결 없음) — 안전판 다음 거래일(01-26): 재상신 없음(원문 '그날'만)
+    const dir2 = makeTmpDir();
+    try {
+      assert.equal(corePlan.longSortieDrafts('2027-01-26', noTrig, { dataDir: dir2 }).drafts.length, 0, '안전판 지난 뒤 재상신 없음');
+      // 다음 거래일 아침 recordMonthlySkips가 당월 미완 몫을 건너뜀 기록(멱등)
+      assert.equal(corePlan.recordMonthlySkips('2027-01-26', { dataDir: dir2 }).added, 2);
+      assert.equal(corePlan.recordMonthlySkips('2027-01-26', { dataDir: dir2 }).added, 0);
+      assert.deepEqual(corePlan.remainingMonthlyPlan('2027-01', { dataDir: dir2 }), {});
+    } finally { rm(dir2); }
+  } finally { rm(dir); }
+});
+
+test('A-4b: 종가 결측 보호(군사 지적 047 중1) — 결측 종목만 생략, 다른 종목 결정 줄 유실 없음', () => {
+  const dir = makeTmpDir();
+  try {
+    // 안전판일 + 360750 일봉 결측: 069500만 초안, NaN 지정가 0건, 예외 없음
+    const partial = { '069500': flatCloses(24, 82000).concat([85000]) }; // 360750 없음
+    const r = corePlan.longSortieDrafts('2027-01-25', partial, { dataDir: dir });
+    assert.equal(r.drafts.length, 1);
+    assert.equal(r.drafts[0].symbol, '069500');
+    assert.ok(Number.isFinite(r.drafts[0].price));
+    // 같은 날 다음 틱에 360750 일봉이 오면 보충(069500은 당일 멱등으로 생략)
+    const full = { '069500': flatCloses(25, 82000), '360750': flatCloses(24, 24400).concat([25500]) };
+    const r2 = corePlan.longSortieDrafts('2027-01-25', full, { dataDir: dir });
+    assert.equal(r2.drafts.length, 1);
+    assert.equal(r2.drafts[0].symbol, '360750');
   } finally { rm(dir); }
 });
 
@@ -176,7 +203,7 @@ test('C-1: 조운 한 줄 — 보유·평손·재난선 거리·이번 달 몫 �
     assert.match(line, /^조운\(장기\):/);
     assert.match(line, /KODEX 2주 \+1\.4%/);
     assert.match(line, /KODEX[^/]*완료/);
-    assert.match(line, /S&P500 0주[^/]*대기\(조건 3일째\)/);
+    assert.match(line, /S&P500 0주[^/]*대기\(조건 3일째 · 안전판 01-25\)/);
     assert.ok(!/재심사/.test(line), '정상 구간 — 재심사 없음');
     // 재난선 이탈(-31%)
     const crash = corePlan.jounLine('2027-01-07', {

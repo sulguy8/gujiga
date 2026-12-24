@@ -314,9 +314,12 @@ async function morningCouncil(opts) {
         } catch (e) { return []; }
       })().filter((r) => r.account_type === 'real');
       const cash0 = snapRows.length ? snapRows[snapRows.length - 1].start_cash : null;
+      const cashUnknown = typeof cash0 !== 'number'; // 스냅샷 없음(군사 지적 047 하3) — 비율 왜곡 방지
       const ratios = corePlan.slotRatios({ positions, quotes: qmap, cash: cash0 });
       const longQty = positions.filter((p) => p.account_type === 'real' && p.slot === 'long').reduce((s, p) => s + p.qty, 0);
-      L.push(`4칸: 장기 ${longQty}주(${Math.round(ratios.value.long).toLocaleString('en-US')}원, ${ratios.pct.long}%) / 흐름 ${ratios.pct.flow}% / 정찰 ${ratios.pct.scout}% / 현금 ${ratios.pct.cash}% (목표 50/30/10/10)`);
+      // 채우는 기간 문구(spec 129행): 흐름 몫 '대기 현금'은 흐름 칸으로 센다 — 집계는 현금에
+      // 들어 있으므로 문구로 표기(흐름 집계 반영은 매수 뒤).
+      L.push(`4칸: 장기 ${longQty}주(${Math.round(ratios.value.long).toLocaleString('en-US')}원, ${ratios.pct.long}%) / 흐름 ${ratios.pct.flow}% / 정찰 ${ratios.pct.scout}% / 현금 ${cashUnknown ? '미상(스냅샷 없음)' : ratios.pct.cash + '%'} (목표 50/30/10/10${collected.date <= '2027-02-28' ? ' · 흐름 대기 현금은 현금 칸에 포함 표시' : ''})`);
       // 등애 되맞춤 건의: 매달 첫 거래일에만(범위 이탈 칸·금액 — 매도·매수 모두 군주 '실행')
       const isFirstTradingDay = (function () {
         const m0 = collected.date.slice(0, 7);
@@ -330,7 +333,7 @@ async function morningCouncil(opts) {
       const advice = corePlan.rebalanceAdvice(ratios, { filling });
       const fillingNote = advice.find((a) => a.state === 'filling');
       if (fillingNote) L.push('등애: 장기 칸 채우는 중(~2027-02 말) - 되맞춤 건의 없음');
-      if (isFirstTradingDay) {
+      if (isFirstTradingDay && !cashUnknown) { // 현금 미상이면 건의 생략(틀린 건의 방지 — 군사 지적 047 하3)
         for (const a of advice.filter((x) => x.state === 'under' || x.state === 'over')) {
           L.push(`[결정] 등애 되맞춤 건의: ${a.slot} 칸 ${a.state === 'under' ? '늘림' : '줄임'} 약 ${a.diffWon.toLocaleString('en-US')}원 (${a.note}) - 군주 '실행' 필요`);
         }
@@ -360,6 +363,13 @@ async function morningCouncil(opts) {
         }
         const sortie = corePlan.longSortieDrafts(collected.date, closesBySymbol, opts);
         for (const ln of sortie.lines) L.push(ln);
+        // 등애 확인(spec 145행 — 군사 지적 047 하8): 출사표마다 '주문 뒤 현금 30% 이상' 한 줄
+        if (sortie.drafts.length && !cashUnknown && ratios.total > 0) {
+          for (const dr of sortie.drafts) {
+            const cashAfterPct = Math.round(((cash0 - dr.qty * dr.price) / ratios.total) * 1000) / 10;
+            L.push(`등애 확인: ${dr.symbol} 주문 뒤 현금 ${cashAfterPct}% (30% 이상 ${cashAfterPct >= 30 ? '충족' : '미달 - 관문이 차단한다'})`);
+          }
+        }
       }
     } catch (e) { logGunshi('four_slot_fail', 'counsel', { error: String(e.message || '').slice(0, 120) }, opts); }
   }
