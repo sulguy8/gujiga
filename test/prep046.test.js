@@ -171,6 +171,29 @@ test('B: long_shadow — 지정일에 그 달 몫 가상가 기록(멱등), 다�
   } finally { rm(dir); }
 });
 
+test('B-2: 부분 실패 재시도(군사 지적 046-2) — 한 종목 시세 없음이면 그 종목만 미기록, 다음 틱에 보충', () => {
+  const dir = makeTmpDir();
+  try {
+    // 1차 틱: 360750 시세 실패 — 069500만 기록
+    const r1 = corePlan.recordLongShadow('2027-01-05', (s) => {
+      if (s === '360750') throw new Error('시세 없음');
+      return { price: 82150 };
+    }, { dataDir: dir });
+    assert.equal(r1.added, 1);
+    // 2차 틱(재시도): 360750 성공 — 069500은 멱등 생략, 360750만 추가
+    const r2 = corePlan.recordLongShadow('2027-01-05', (s) => ({ price: s === '360750' ? 24480 : 82150 }), { dataDir: dir });
+    assert.equal(r2.added, 1);
+    const book = state.read('long_shadow', { dataDir: dir });
+    assert.equal(book.entries.length, 2);
+    assert.equal(book.entries.find((e) => e.symbol === '360750').price, 24480);
+    // shadow 배선: 기록 시도는 스냅샷 완료와 독립(매 틱) + run-shadow 시세 수집에 장기 종목 포함
+    const sh = fs.readFileSync(path.join(__dirname, '..', 'src', 'shadow.js'), 'utf8');
+    assert.ok(/매 틱 멱등 시도/.test(sh), 'runOnce 독립 틱 배선');
+    const rs = fs.readFileSync(path.join(__dirname, '..', 'bin', 'run-shadow.js'), 'utf8');
+    assert.ok(/longSyms\.includes\(w\.symbol\)/.test(rs), '장기 종목 시세 수집 포함');
+  } finally { rm(dir); }
+});
+
 test('설정: core.json — long_units(2·5)·monthly_plan(01월 1+2, 02월 3)·가상 적립일 2일', () => {
   const c = corePlan.config({});
   assert.deepEqual(c.long_units, { '069500': 2, '360750': 5 });

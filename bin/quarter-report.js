@@ -292,7 +292,7 @@ function agendaLongShadow() {
     const p = f.detail && f.detail.avgFill != null ? f.detail.avgFill : f.price;
     L.push(`| 실제(군주 실행) | ${(f.filled_at || f.created_at || '').slice(0, 10)} | ${f.symbol} | ${q} | ${won(p)} | ${won(p * q)} |`);
   }
-  L.push('', '(평가 차이는 3월 회의 시점 시세로 — 여기서는 매수가·날짜 원기록만. 가상가는 해당일 아침 시세 = 전 거래일 종가 근사)');
+  L.push('', '(평가 차이는 3월 회의 시점 시세로 — 여기서는 매수가·날짜 원기록만. 가상가는 해당일 아침 시세 = 전 거래일 종가 근사. 12월 기보유 KODEX 1주는 비교 창(01·02월) 밖 — 표에 없음)');
   return L;
 }
 
