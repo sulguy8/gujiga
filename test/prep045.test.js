@@ -241,6 +241,55 @@ test('C-2: /game — 원탁 15석(조운·등애·견습 배지)·4칸 막대·�
   } finally { rm(dir); }
 });
 
+test('A-7: slot=long 위장 무효(군사 지적 1) — 모의·타 종목은 long 미기록, 모의 군량은 비율(30%) 유지', async () => {
+  const dir = makeTmpDir();
+  try {
+    const { adapter } = setup(dir, { positions: [], cash: 110000, today: '2027-01-05' });
+    // 모의 매수가 slot='long'으로 위장 — cash_floor(5만)로 완화되지 않고 기존 ration30이 잡아야 한다
+    // (110,000 - 83,000 = 27,000 / 110,000 = 24.5% < 30%). floor 기준이었어도 차단(27,000 < 50,000)
+    // 이지만 reason으로 구분한다 — 모의는 ration30이어야 한다.
+    const paper = longDraft(83000, { account_type: 'paper', nation: 'chok', slot: 'long', request_id: 'core-long-20270105' });
+    const r = await gate.submit(paper, { dataDir: dir, adapter, dryRun: true, now: new Date('2027-01-05T10:00:00+09:00') });
+    assert.equal(r.ok, false);
+    assert.equal(r.reason, 'ration30', '모의는 cash_floor로 완화되지 않는다');
+    // 모의 위장 주문이 통과해도 order_log에 slot=long이 남지 않는다(성벽 감시 유지)
+    const { adapter: a2 } = setup(dir, { positions: [], cash: 429689, today: '2027-01-05' });
+    await gate.submit(paper, { dataDir: dir, adapter: a2, dryRun: true, now: new Date('2027-01-05T10:00:00+09:00') });
+    const logDir = path.join(dir, 'ledger', 'order_log');
+    const rows = fs.readdirSync(logDir).flatMap((f) =>
+      fs.readFileSync(path.join(logDir, f), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)));
+    const pass = rows.find((r2) => r2.status === 'dryrun_pass');
+    assert.ok(pass, '모의 통과 기록');
+    assert.notEqual(pass.slot, 'long', '위장 long은 기록되지 않음');
+  } finally { rm(dir); }
+});
+
+test('B-3: 장기 칸 매복 체결 복원(군사 지적 2) — 성벽·깃발·기한 없이 복원, 재난선(-30%) 기록', async () => {
+  const dir = makeTmpDir();
+  try {
+    ledger.append('order_log', {
+      id: 'o1', account_type: 'real', nation: null, symbol: '069500', side: 'buy',
+      order_type: 'limit', price: 83000, qty: 1, amount: 83000,
+      stop_price: 58100, target_price: 107900, deadline: '2027-12-31',
+      hypothesis_ids: ['HYP-CORE'], slot: 'long',
+      status: 'submitted', block_reason: null, broker_order_no: '0000777001', filled_at: null,
+      created_at: '2027-01-05T09:10:00+09:00',
+    }, { dataDir: dir });
+    state.write('positions', [], { dataDir: dir });
+    await shadow.watchSorties('2027-01-05', {
+      dataDir: dir,
+      providers: { fillsReal: () => [{ odno: '0000777001', symbol: '069500', side: 'buy', filled: 1, avgFill: 83000, remain: 0 }] },
+    });
+    const pos = (state.read('positions', { dataDir: dir }) || []).find((p) => p.broker_order_no === '0000777001');
+    assert.ok(pos, '포지션 복원');
+    assert.equal(pos.slot, 'long');
+    assert.equal(pos.stop_price, null, '성벽 미부여(stop_judgment·척후 경보 원천 차단)');
+    assert.equal(pos.target_price, null, '깃발 미부여');
+    assert.equal(pos.deadline, null, '기한 미부여');
+    assert.equal(pos.disaster_price, 58100, '재난선 = 체결가 × 0.7');
+  } finally { rm(dir); }
+});
+
 test('C-3: gate — 접수 장부(order_log)에 slot 기록(매복 체결 복원용)', async () => {
   const dir = makeTmpDir();
   try {
