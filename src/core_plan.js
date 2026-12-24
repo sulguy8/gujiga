@@ -129,4 +129,233 @@ function draftPlan(inp, opts) {
   return { lines, draft };
 }
 
-module.exports = { config, adviceLine, draftPlan, record, recordLongShadow, DEFAULTS };
+// ====================== 장기 몫 출사표·4칸 숫자 판정 (지령 047 — Aside spec_morning 이식) ======================
+// 원문: .aside spec_morning '포트폴리오 4칸 구조'·'장기 몫 출사표'·8절 조운·등애.
+// 전부 숫자 판정(AI 0회)·순수 함수 위주 — 주문 함수 호출 없음(출사표 초안·보고 줄까지만).
+
+const calendar = require('./market_calendar');
+
+// ETF 호가 단위(5원) 반올림 — 지정가 = 전 거래일 KRX 종가(호가 단위 맞춤)
+function tickRound(price) {
+  return Math.round(price / 5) * 5;
+}
+
+// 장기 몫 출사표 조건(spec: 종목 자신의 KRX 종가·20일선 기준)
+//  눌림: 전 거래일 종가가 20일선 ±1% 안 / 급락: 전 거래일 종가가 그 전날 대비 -1.5% 이하.
+// closes: 과거→최근 순 종가 배열(마지막 = 전 거래일). 20일선은 마지막 20개 평균.
+function judgeLongTrigger(closes) {
+  if (!Array.isArray(closes) || closes.length < 21) return { trigger: null, reason: '종가 표본 부족(21 미만)' };
+  const last = closes[closes.length - 1];
+  const prev = closes[closes.length - 2];
+  const ma20 = closes.slice(-20).reduce((s, x) => s + x, 0) / 20;
+  // 비교는 원시값(군사 지적 047 — 반올림값 비교는 경계에서 원문 식과 어긋남), 표시만 0.1% 반올림
+  const dipRaw = ((last / ma20) - 1) * 100;
+  const dropRaw = ((last / prev) - 1) * 100;
+  const dipPct = Math.round(dipRaw * 10) / 10;
+  const dropPct = Math.round(dropRaw * 10) / 10;
+  if (Math.abs(dipRaw) <= 1) return { trigger: 'dip', ma20: Math.round(ma20), dipPct, dropPct };
+  if (dropRaw <= -1.5) return { trigger: 'drop', ma20: Math.round(ma20), dipPct, dropPct };
+  return { trigger: null, ma20: Math.round(ma20), dipPct, dropPct };
+}
+
+// 그 달 '마지막 5거래일의 첫날'(월말 안전판일 — market_calendar 기준)
+function monthEndSafetyDay(month, opts) {
+  const [y, m] = month.split('-').map(Number);
+  const days = [];
+  const last = new Date(y, m, 0).getDate();
+  for (let d = 1; d <= last; d++) {
+    const ds = `${month}-${String(d).padStart(2, '0')}`;
+    if (calendar.isTradingDay(ds, opts)) days.push(ds);
+  }
+  if (days.length < 5) return days[0] || null;
+  return days[days.length - 5];
+}
+
+function readCoreLedger(opts) {
+  const paths2 = require('./paths');
+  const fs2 = require('node:fs');
+  const dir = paths2.ledgerDir(paths2.resolveDataDir(opts), 'core_ledger');
+  if (!fs2.existsSync(dir)) return [];
+  const out = [];
+  for (const f of fs2.readdirSync(dir).sort()) {
+    if (!f.endsWith('.jsonl')) continue;
+    for (const line of fs2.readFileSync(require('node:path').join(dir, f), 'utf8').split('\n')) {
+      if (line.trim()) out.push(JSON.parse(line));
+    }
+  }
+  return out;
+}
+
+// 그 달 장기 체결 수량(종목별) — order_log의 slot='long' 매수 체결(월 매칭)
+function monthLongFills(month, opts) {
+  const paths2 = require('./paths');
+  const fs2 = require('node:fs');
+  const p2 = require('node:path');
+  const dir = paths2.ledgerDir(paths2.resolveDataDir(opts), 'order_log');
+  const filled = {};
+  if (!fs2.existsSync(dir)) return filled;
+  for (const f of fs2.readdirSync(dir)) {
+    if (!f.endsWith('.jsonl')) continue;
+    for (const line of fs2.readFileSync(p2.join(dir, f), 'utf8').split('\n')) {
+      if (!line.trim()) continue;
+      const r = JSON.parse(line);
+      if (r.account_type !== 'real') continue; // 장기 칸은 실전만(모의 위장 2중 방어 — 군사 지적 047)
+      if (r.slot !== 'long' || r.side !== 'buy' || !['filled', 'partial'].includes(r.status)) continue;
+      const d = (r.filled_at || r.created_at || '').slice(0, 7);
+      if (d !== month) continue;
+      const q = r.detail && r.detail.filled != null ? r.detail.filled : r.qty;
+      filled[r.symbol] = (filled[r.symbol] || 0) + (q || 0);
+    }
+  }
+  return filled;
+}
+
+// 그 달 남은 몫(종목별) = monthly_plan - 체결 - 건너뜀(core_ledger long_skip). 이월 없음(그 달에서 끝).
+function remainingMonthlyPlan(month, opts) {
+  const plan = (config(opts).monthly_plan || {})[month] || {};
+  const fills = monthLongFills(month, opts);
+  const skips = {};
+  for (const r of readCoreLedger(opts)) {
+    if (r.type === 'long_skip' && r.month === month) skips[r.symbol] = (skips[r.symbol] || 0) + (r.qty || 0);
+  }
+  const out = {};
+  for (const [sym, qty] of Object.entries(plan)) {
+    const left = qty - (fills[sym] || 0) - (skips[sym] || 0);
+    if (left > 0) out[sym] = left;
+  }
+  return out;
+}
+
+// 장기 몫 출사표 초안(지령 047 A — 주문 아님, 군주 '실행' 경로용 초안·보고 줄).
+// closesBySymbol: {symbol: [종가…(마지막=전 거래일)]}. 반환 {drafts:[…], lines:[보고 줄…]}.
+// 당일 멱등: core_ledger에 같은 (date,symbol)의 long_draft가 있으면 생략(기록은 호출자 몫 아님 — 여기서 기록).
+function longSortieDrafts(date, closesBySymbol, opts) {
+  const month = date.slice(0, 7);
+  const remain = remainingMonthlyPlan(month, opts);
+  const safety = monthEndSafetyDay(month, opts);
+  const already = new Set(readCoreLedger(opts).filter((r) => r.type === 'long_draft' && r.date === date).map((r) => r.symbol));
+  const drafts = [];
+  const lines = [];
+  for (const [sym, qty] of Object.entries(remain)) {
+    if (already.has(sym)) continue; // 당일 멱등
+    const closes = (closesBySymbol || {})[sym];
+    // 종가 결측 보호(군사 지적 047 중1): 일봉이 없으면 그 종목만 판정 생략(지정가를 만들 수 없다)
+    if (!Array.isArray(closes) || closes.length === 0) continue;
+    const t = judgeLongTrigger(closes);
+    // 안전판은 '그날'만(spec 원문·군사 지적 047 중2) — 군주가 넘기면 다음 거래일에
+    // recordMonthlySkips가 그 달 몫을 건너뜀으로 기록한다(매일 재상신하지 않는다).
+    const isSafety = safety != null && date === safety;
+    if (!t.trigger && !isSafety) continue;
+    const price = tickRound(closes[closes.length - 1]);
+    if (!Number.isFinite(price) || price <= 0) continue; // 비정상 종가 — 초안 금지(NaN 장부 방지)
+    const label = t.trigger === 'dip' ? `눌림(20일선 대비 ${t.dipPct}%)` : t.trigger === 'drop' ? `급락(전일 대비 ${t.dropPct}%)` : '월말 적립(안전판)';
+    const draft = {
+      slot: 'long', symbol: sym, side: 'buy', qty, price,
+      stop_price: Math.round(price * 0.7), target_price: Math.round(price * 1.3), // 참고값 — 자동 매도 없음(장기 칸은 성벽·기한 판정 제외)
+      deadline: '2027-12-31', hypothesis_ids: ['HYP-CORE'],
+      request_id: `core-long-${date.replace(/-/g, '')}-${sym}`,
+      trigger: t.trigger || 'month_end',
+    };
+    drafts.push(draft);
+    // 상중하책 짧게(spec 145행): 상 = 오늘, 중 = 다음 조건일 대기, 하 = 이번 달 건너뜀
+    lines.push(`[결정] 장기 몫 출사표: ${sym} ${qty}주 지정가 ${price.toLocaleString('en-US')} — ${label} · 근거 HYP-CORE · request_id ${draft.request_id} (군주 '실행' 필요 · 상책 오늘 / 중책 다음 조건일 / 하책 이번 달 건너뜀)`);
+  }
+  // 기록은 초안 전부 만든 '뒤' 일괄(군사 지적 047 중1 — 중간 예외로 앞 종목 결정 줄이
+  // 당일 멱등에 걸려 유실되는 것 방지: 실패하면 아무것도 기록되지 않아 다음 틱 재시도)
+  for (const d of drafts) {
+    record({ type: 'long_draft', date, month, symbol: d.symbol, qty: d.qty, price: d.price, trigger: d.trigger }, opts);
+  }
+  return { drafts, lines };
+}
+
+// 미완 몫 건너뜀 기록(멱등) — 이월 없음을 장부에 남긴다(지령 047 A '기록 남김').
+// 대상: ① 지난 달 전부 ② 당월 중 '월말 안전판일이 지난' 경우(spec 원문: 안전판일 출사표를
+// 군주가 넘기면 그 달 몫은 건너뜀 — 다음 거래일에 여기서 기록돼 재상신이 멈춘다).
+function recordMonthlySkips(date, opts) {
+  const c = config(opts);
+  const curMonth = date.slice(0, 7);
+  const months = Object.keys(c.monthly_plan || {}).filter((m) => {
+    if (m < curMonth) return true;
+    if (m === curMonth) {
+      const safety = monthEndSafetyDay(m, opts);
+      return safety != null && date > safety;
+    }
+    return false;
+  });
+  let added = 0;
+  for (const m of months) {
+    const remain = remainingMonthlyPlan(m, opts);
+    for (const [sym, qty] of Object.entries(remain)) {
+      record({ type: 'long_skip', month: m, symbol: sym, qty, note: `군주 실행 없음 — ${m} 몫 건너뜀(이월 없음)` }, opts);
+      added++;
+    }
+  }
+  return { added };
+}
+
+// 4칸 비율(등애 — 지령 047 B): 총평가 대비 %. cash는 최신 스냅샷 현금(근사).
+function slotRatios({ positions, quotes, cash }) {
+  const open = (positions || []).filter((p) => p.status === 'open' && p.account_type === 'real');
+  const evalOf = (p) => p.qty * ((quotes || {})[p.symbol] != null ? quotes[p.symbol] : p.avg_price);
+  const v = {
+    long: open.filter((p) => p.slot === 'long').reduce((s, p) => s + evalOf(p), 0),
+    flow: open.filter((p) => p.slot !== 'long' && p.slot !== 'scout').reduce((s, p) => s + evalOf(p), 0),
+    scout: open.filter((p) => p.slot === 'scout').reduce((s, p) => s + evalOf(p), 0),
+    cash: typeof cash === 'number' ? cash : 0,
+  };
+  const total = v.long + v.flow + v.scout + v.cash;
+  const pct = (x) => (total > 0 ? Math.round((x / total) * 1000) / 10 : 0);
+  return { value: v, total, pct: { long: pct(v.long), flow: pct(v.flow), scout: pct(v.scout), cash: pct(v.cash) } };
+}
+
+// 허용 범위(spec): 장기 40~60 / 흐름 0~35 / 정찰 0~12 / 현금 10 이상.
+// filling(채우는 기간 ~2027-02 말): 장기 미달은 '채우는 중'(건의 아님) + 흐름 대기 현금은 흐름으로 센다(보고 문구만).
+const SLOT_RANGES = { long: [40, 60], flow: [0, 35], scout: [0, 12], cash: [10, 100] };
+function rebalanceAdvice(ratios, { filling } = {}) {
+  const out = [];
+  for (const [k, [lo, hi]] of Object.entries(SLOT_RANGES)) {
+    const p = ratios.pct[k];
+    if (p < lo) {
+      if (k === 'long' && filling) { out.push({ slot: k, state: 'filling', note: '채우는 중(~2027-02 말)' }); continue; }
+      out.push({ slot: k, state: 'under', diffWon: Math.round(((lo - p) / 100) * ratios.total), note: `${p}% < ${lo}%` });
+    } else if (p > hi) {
+      out.push({ slot: k, state: 'over', diffWon: Math.round(((p - hi) / 100) * ratios.total), note: `${p}% > ${hi}%` });
+    }
+  }
+  return out;
+}
+
+// 조운 한 줄(지령 047 C): 장기 종목별 보유·평가손익·재난선 거리 + 이번 달 몫 완료/대기(조건 n일째).
+// tradingDaysElapsed: 이번 달 경과 거래일 수(호출자가 calendar로 계산해 주입 — 순수 유지).
+function jounLine(date, { positions, quotes, tradingDaysElapsed }, opts) {
+  const c = config(opts);
+  const names = { '069500': 'KODEX', '360750': 'S&P500' };
+  const open = (positions || []).filter((p) => p.status === 'open' && p.account_type === 'real' && p.slot === 'long');
+  const remain = remainingMonthlyPlan(date.slice(0, 7), opts);
+  const parts = [];
+  for (const sym of Object.keys(c.long_units || {})) {
+    const held = open.filter((p) => p.symbol === sym);
+    const qty = held.reduce((s, p) => s + p.qty, 0);
+    const avg = qty > 0 ? held.reduce((s, p) => s + p.avg_price * p.qty, 0) / qty : null;
+    const price = (quotes || {})[sym];
+    const pnl = qty > 0 && avg && price != null ? Math.round(((price / avg) - 1) * 1000) / 10 : null;
+    const disaster = avg != null ? Math.round(avg * 0.7) : null;
+    const dDist = price != null && disaster ? Math.round(((price / disaster) - 1) * 1000) / 10 : null;
+    const planQty = ((c.monthly_plan || {})[date.slice(0, 7)] || {})[sym] || 0;
+    // '다음 적립일'(spec 72행): 조건 대기 중이면 월말 안전판일이 최후 적립일
+    const safety = planQty > 0 && remain[sym] ? monthEndSafetyDay(date.slice(0, 7), opts) : null;
+    const monthState = planQty === 0 ? '이번 달 몫 없음'
+      : remain[sym] ? `대기(조건 ${tradingDaysElapsed || '?'}일째${safety ? ` · 안전판 ${safety.slice(5)}` : ''})` : '완료';
+    // 재난선 이탈(평단 -30% 이하)이면 '군주 재심사' 건의만 — 자동 매도·회군 건의 없음(spec 8절 조운)
+    const alarm = pnl != null && pnl <= -30 ? ' [군주 재심사 건의 - 재난선 이탈]' : '';
+    parts.push(`${names[sym] || sym} ${qty}주${pnl != null ? ` ${pnl >= 0 ? '+' : ''}${pnl}%` : ''}${dDist != null ? ` 재난선까지 ${dDist}%` : ''} ${monthState}${alarm}`);
+  }
+  return parts.length ? `조운(장기): ${parts.join(' / ')}` : null;
+}
+
+module.exports = {
+  config, adviceLine, draftPlan, record, recordLongShadow, DEFAULTS,
+  // 지령 047 — 장기 몫·4칸 숫자 판정
+  tickRound, judgeLongTrigger, monthEndSafetyDay, remainingMonthlyPlan, monthLongFills,
+  longSortieDrafts, recordMonthlySkips, slotRatios, rebalanceAdvice, jounLine, SLOT_RANGES,
+};
