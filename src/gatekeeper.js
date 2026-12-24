@@ -69,6 +69,10 @@ function asideDraft(env, side, symbol, qty, price, opt) {
     vanguard: opt.vanguard === true ? true : undefined,
     rule_basis: Array.isArray(opt.rule_basis) ? opt.rule_basis : undefined,
     order_type: opt.order_type === 'scout' ? 'scout' : undefined, // 정찰대 표시 통과(지령 026 D)
+    // 4칸 표시 통과(지령 045): 장기 칸 판별(request_id 접두어 core-long- / slot='long')이
+    // 여기서 끊기면 관문의 칸별 한도가 발동하지 못한다.
+    slot: typeof opt.slot === 'string' ? opt.slot : undefined,
+    request_id: opt.request_id != null ? String(opt.request_id) : undefined,
     user_confirmed: opt.confirmed === true,
     created_by: 'aside_chat',
     reason: opt.reason,

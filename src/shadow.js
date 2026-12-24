@@ -607,6 +607,7 @@ async function buildCouncilAgendas(date, opts) {
   };
 
   for (const p of (state.read('positions', opts) || []).filter((x) => x.status === 'open')) {
+    if (p.slot === 'long') continue; // 장기 칸(지령 045 B1): 성벽·깃발·기한 판정 없음(재난선만 — 군주 몫)
     if (p.stop_price == null) continue;
     const price = quoteOf(p.symbol);
     if (price == null) continue;
@@ -904,6 +905,7 @@ async function watchSorties(date, opts) {
           target_price: base.target_price != null ? base.target_price : null,
           deadline: base.deadline || null,
           hypothesis_ids: base.hypothesis_ids || null,
+          slot: base.slot || undefined, // 칸 표시 이어받기(지령 045)
           status: 'filled', block_reason: null, broker_order_no: f.odno,
           filled_at: new Date().toISOString(), created_at: new Date().toISOString(),
           source: 'sortie_watch',
@@ -937,6 +939,7 @@ async function watchSorties(date, opts) {
           target_price: base.target_price != null ? base.target_price : null,
           deadline: base.deadline || null, hypothesis_ids: base.hypothesis_ids || [],
           corps: base.corps || undefined, corps_unit: base.corps ? (base.draft_id || f.odno) : undefined, // 부대 귀속(지령 031)
+          slot: base.slot || undefined, // 칸 귀속(지령 045 — 장기 칸 체결은 성벽·기한 판정 제외 대상)
           status: 'open', opened_at: new Date().toISOString(), broker_order_no: f.odno,
         });
         posChanged = true;
@@ -956,6 +959,7 @@ async function closeExpiredPositions(date, opts) {
   const positions = state.read('positions', opts) || [];
   let changed = false;
   for (const p of positions) {
+    if (p.slot === 'long') continue; // 장기 칸(지령 045 B1): 기한 없음 — 만료 판정 대상 아님
     if (p.status !== 'open' || !p.deadline || p.deadline >= date) continue;
     let price = p.avg_price;
     try {
@@ -1294,4 +1298,4 @@ async function runOnce(opts) {
   return { trading: true, date, ran, missed };
 }
 
-module.exports = { runOnce, updateSoxWindow, compareWithAside, watchSorties, watchRealRetreats, runSnapshot, syncSignal1FromAside, buildCouncilAgendas, checkPositionBalanceMismatch, detectUnexplainedFlow, settleDate, JOBS };
+module.exports = { runOnce, updateSoxWindow, compareWithAside, watchSorties, watchRealRetreats, runSnapshot, syncSignal1FromAside, buildCouncilAgendas, closeExpiredPositions, checkPositionBalanceMismatch, detectUnexplainedFlow, settleDate, JOBS };

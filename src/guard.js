@@ -34,7 +34,10 @@ function isValid(c) {
     typeof c.stop_file_path === 'string' && c.stop_file_path.length > 0 &&
     isNum(c.cash_ratio_min) && c.cash_ratio_min > 0 && c.cash_ratio_min < 1 &&
     isNum(c.correlation_max) && c.correlation_max > 0 && c.correlation_max <= 1 &&
-    isNum(c.sample_min) && c.sample_min >= 1
+    isNum(c.sample_min) && c.sample_min >= 1 &&
+    // 현금 하한(지령 045 A3 — 선택): 있으면 양수 원화. 설정 시 관문 ⑥이 비율(ration30) 대신
+    // '주문 뒤 현금 ≥ 하한'으로 판정한다. 없으면 기존 비율 검사 유지(하위 호환).
+    (c.cash_floor_won == null || (isNum(c.cash_floor_won) && c.cash_floor_won > 0))
   );
 }
 

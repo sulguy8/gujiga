@@ -209,7 +209,7 @@ test('시나리오10: 안건 3건 동시 처리 — AI 호출 ≤1회·레코드
     await run(dir, [agenda(), agenda({ id: 'AG-2', ticker: '007810' }), agenda({ id: 'AG-3', ticker: '458870', agenda_type: 'hold' })],
       { aiCall: (a) => { calls++; return aiOk(a); } });
     assert.ok(calls <= 1, `호출 ${calls} ≤ 1(공유)`);
-    assert.equal(readVerdicts(dir).length, 31, 'entry 2건 × 10 + hold 1건 × 11(사마의 포함)');
+    assert.equal(readVerdicts(dir).length, 32, 'entry 2건 × 10 + hold 1건 × 12(사마의·견습 조운(지령 045) 포함)');
   } finally { rm(dir); }
 });
 

@@ -178,7 +178,18 @@ const RULE_FNS = { '곽가': adviseGwakga, '법정': adviseBeopjeong, '가후': 
 // 정식 13인, 견습 없음. 신뢰도는 채점 20건 전까지 50% 고정(지령 024 규칙 4 그대로).
 // 기존 견습 시절 채점 기록은 같은 이름으로 이어서 누적(장부 변경 없음).
 // 이 명부는 2027년 3월 분기 회의까지 동결(_동결원칙.md).
-const ADVISORS_APPRENTICE = []; // 지령 033부터 견습 없음(배열은 호환 유지 — 표시·테스트가 참조)
+// 견습 명단(지령 045 — 군주 결정 12/24, 동결 예외 4번째): config/strategist.json apprentices에서
+// 읽는다(설정 기반 — 수정에 배포 불필요). 표결 가중 0(참고 의견만). 판정 함수가 없는 이름은 건너뛴다.
+function apprenticeRoster() {
+  try {
+    const j = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'config', 'strategist.json'), 'utf8'));
+    if (Array.isArray(j.apprentices)) {
+      return j.apprentices.map((a) => (a && typeof a === 'object' ? a.name : a)).filter((n) => typeof n === 'string' && n);
+    }
+  } catch (e) { /* 설정 없음·파싱 실패 — 견습 없음(보수) */ }
+  return [];
+}
+const ADVISORS_APPRENTICE = apprenticeRoster();
 const ADVISORS_PROMOTED = ['사마의', '서서', '장료', '허유', '주유', '여몽']; // 정식: rank_at_time은 관직 장부(기본 종사 x1)
 
 // 주유 — 테마 순환(숫자): 테마 데이터 공급자 확정 전까지 '정보 없음'
@@ -311,10 +322,35 @@ function adviseYeomong(agenda) {
   return { stance: '관망', confidence: 2, rationale: '추세 조건 미충족(돌파 유지·신고가·수급 모두 부족)' };
 }
 
-// (이름 유래: 견습 출신 로컬 책사 판정 함수 — 지령 033부터 전원 정식. 동결 중이라 리네임 보류)
+// 조운 — 장기 몫 수호(견습 가중 0, hold 전용, 지령 045): 장기 칸 관점의 참고 의견.
+// 성벽 여유가 있으면 '보유'(단기 등락으로 장기 칸을 헐지 않는다), 이탈이면 판단을 다른
+// 책사에 넘긴다(장기 칸 자체는 성벽 판정 대상이 아니다 — 재난선은 군주 몫).
+function adviseJoun(agenda) {
+  if (agenda.agenda_type !== 'hold') return undefined;
+  const d = agenda.inputs && typeof agenda.inputs.stopDistPct === 'number' ? agenda.inputs.stopDistPct : null;
+  if (d == null) return undefined; // 해당 없음(성벽 거리 미공급)
+  if (d <= 0) return { stance: '관망', confidence: 1, rationale: `성벽 이탈(${d}%) — 흐름 칸 규율 판단은 다른 책사 몫. 장기 칸이라면 재난선(원금 -30%)만 본다` };
+  return { stance: '보유', confidence: 2, rationale: `장기 몫 수호 — 성벽까지 ${d}% 여유. 단기 등락으로 장기 칸을 헐지 않는다` };
+}
+
+// 등애 — 군량·비중(견습 가중 0, entry 전용, 지령 045): 매수 뒤 현금 비중(inputs.ration.cashAfterPct)
+// 공급 시에만 판정 — 10% 미만 반대(4칸 군량 하한), 20% 미만 관망, 그 밖 출병(비중 규율 안).
+function adviseDeungae(agenda) {
+  if (agenda.agenda_type !== 'entry') return undefined;
+  const r = agenda.inputs && agenda.inputs.ration;
+  if (!r || typeof r.cashAfterPct !== 'number') return undefined; // 해당 없음(군량 데이터 미공급)
+  const pct = Math.round(r.cashAfterPct * 10) / 10;
+  if (pct < 10) return { stance: '반대', confidence: 3, rationale: `군량 부족 — 매수 뒤 현금 ${pct}%(4칸 군량 하한 10%)` };
+  if (pct < 20) return { stance: '관망', confidence: 2, rationale: `군량 빠듯 — 매수 뒤 현금 ${pct}%(여유 20% 미만)` };
+  return { stance: '출병', confidence: 1, rationale: `군량 여유 — 매수 뒤 현금 ${pct}%, 비중 규율 안` };
+}
+
+// (이름 유래: 견습 출신 로컬 책사 판정 함수 — 지령 033부터 전원 정식. 동결 중이라 리네임 보류.
+//  지령 045: 견습 조운·등애 합류 — 설정 명단에 있으나 함수가 없는 이름은 호출부에서 건너뛴다)
 const APPRENTICE_FNS = {
   '주유': adviseJuyu, '사마의': adviseSamaui, '서서': adviseSeosu,
   '장료': adviseJangryo, '허유': adviseHeoyu, '여몽': adviseYeomong,
+  '조운': adviseJoun, '등애': adviseDeungae,
 };
 
 // 선발대 출사표 포함 판정(지령 023): 장료가 선발대를 외치고 제갈량 종합이 -3 이하가 아니면
@@ -507,7 +543,9 @@ async function runCouncil(agendas, opts) {
       if (haveKey.has(`${a.id}|${adv}`)) continue;
       // 이미 종합(제갈량)까지 끝난 구장부 안건에 소급 추가하지 않는다(과거 날짜 행 → 즉시 채점 방지)
       if (haveKey.has(`${a.id}|제갈량`)) continue;
-      const v = APPRENTICE_FNS[adv](a);
+      const fn = APPRENTICE_FNS[adv];
+      if (!fn) continue; // 설정 명단에 있으나 판정 함수 없음(지령 045) — 좌석 표시만, 의견 생략
+      const v = fn(a);
       if (v === undefined) continue; // 해당 없음
       const row = mkRow(adv, Object.assign({ source: 'rule' }, v));
       row.raw_view = v.raw_view || null;
@@ -574,5 +612,5 @@ function normalizeStance(stance, agendaType) {
 module.exports = {
   runCouncil, synthesize, computeReliability, readVerdicts, appendLines, verdictsFile,
   readRanks, writeRanks, ranksFile, normalizeStance, vanguardRequired,
-  ADVISORS_RULE, ADVISORS_AI, ADVISORS_APPRENTICE, ADVISORS_PROMOTED, STANCES,
+  ADVISORS_RULE, ADVISORS_AI, ADVISORS_APPRENTICE, ADVISORS_PROMOTED, STANCES, APPRENTICE_FNS,
 };

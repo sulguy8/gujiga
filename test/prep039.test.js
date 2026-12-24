@@ -24,12 +24,16 @@ function rm(dir) {
   fs.rmSync(dir, { recursive: true, force: true });
 }
 
-test('1: config/core.json — 예산 300,000 복원, mode mix 50 유지, 이력 기록', () => {
+test('1: config/core.json — 예산 이력 유지, mode mix 50 유지(지령 045: 4칸 파생 250,000으로 개편)', () => {
   const cfg = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'config', 'core.json'), 'utf8'));
-  assert.equal(cfg.budget_won, 300000);
+  // 지령 039의 300,000 복원은 12/24 지령 045(4칸 구조)로 대체 — 명시 budget_won 대신
+  // slots.long(50%)×base_won(500,000) 파생 250,000. 039의 이력은 _history에 보존된다.
+  const corePlan = require('../src/core_plan');
+  assert.equal(corePlan.config({}).budget_won, 250000);
   assert.equal(cfg.mode, 'mix');
   assert.equal(cfg.mix_ratio, 50);
-  assert.ok(Array.isArray(cfg._history) && cfg._history.some((h) => /2026-12-21/.test(h) && /300000/.test(h)), '변경 이력(사유 포함)');
+  assert.ok(Array.isArray(cfg._history) && cfg._history.some((h) => /2026-12-21/.test(h) && /300000/.test(h)), '039 변경 이력 보존');
+  assert.ok(cfg._history.some((h) => /2026-12-24/.test(h) && /4칸/.test(h)), '045 변경 이력 기록');
 });
 
 test('2: record-flow — 입금 기록·멱등 거부, 순투입 500,000 기준 수익률', () => {

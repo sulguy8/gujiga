@@ -1,6 +1,10 @@
 {
-  "_comment": "군사 엔진 LLM 호출 상한 설정 (ARC-007 확정). 설정 파일로 관리 — 수치 조정에 배포 불필요.",
+  "_comment": "군사 엔진 LLM 호출 상한 설정 (ARC-007 확정). 설정 파일로 관리 — 수치 조정에 배포 불필요. apprentices(지령 045 — 군주 결정 12/24, 동결 예외 4번째): 견습 책사 명단 — council·/game 원탁이 읽는다. 표결 가중 0, '견습' 배지.",
   "daily_max": 8,
   "breakdown": { "counsel": 1, "preclose": 1, "scout_action_max": 6 },
-  "owner_chat_counts_separately": true
+  "owner_chat_counts_separately": true,
+  "apprentices": [
+    { "name": "조운", "role": "장기 몫 수호" },
+    { "name": "등애", "role": "군량·비중" }
+  ]
 }
