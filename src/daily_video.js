@@ -324,9 +324,9 @@ function sendAnimation(file, caption, opts) {
 }
 
 // 하루 1회 실행(15:40 — shadow 잡에서): 생성 + 발송. 실패해도 조용히.
+// 발송 멱등은 shadow의 video_1540 완료 기록이 보장(여기서는 생성 멱등만 — 군사 지적 048 하7 정리).
 async function runDaily(date, opts) {
   const g = generate(date, opts);
-  if (!g.created && g.sent !== undefined) return g;
   const caption = `[전황] ${date} 적벽 군영 15초 - 숫자는 장부 그대로(위 날짜·총평가, 성 위 손익%, 아래 수익률)`;
   const sent = await sendAnimation(g.file, caption, opts);
   return Object.assign({}, g, { sent });

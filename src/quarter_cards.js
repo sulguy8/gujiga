@@ -108,9 +108,17 @@ function buildCards(date, opts) {
     } catch (e) { /* 성장 기록 없음 */ }
     for (const [adv, s] of Object.entries(stats)) {
       const isApprentice = council.ADVISORS_APPRENTICE.includes(adv);
-      if (!isApprentice && s.n >= 10 && s.rate >= 60) items.push({ kind: 'rule', title: `승격 카드: ${adv} 참군(x2)`, basis: `${s.n}건 적중 ${s.rate}% (기준 10건+·60%+)`, recommend: '승인' });
-      if (!isApprentice && s.n >= 20 && s.rate < 45) items.push({ kind: 'rule', title: `가중 조정 카드: ${adv}`, basis: `${s.n}건 적중 ${s.rate}% (기준 20건+·45% 미만 — 자르지 않고 가중만)`, recommend: '보류' });
-      if (isApprentice && s.n >= 10) items.push({ kind: 'rule', title: `종사 승격 카드: ${adv}(견습)`, basis: `채점 ${s.n}건 적중 ${s.rate}% (견습 승격 기준 10건+)`, recommend: '승인' });
+      // 주의: rate는 '원시 적중률'(신뢰도 아님 — 20건 미만 신뢰도 50% 고정 규칙과 별개 지표).
+      // 이미 참군 이상인 책사의 중복 승격 카드는 현 관직으로 거른다.
+      let curRank = 'jongsa';
+      try {
+        const cs = require('./council_score');
+        const r0 = cs.computeRanks(opts);
+        if (r0 && r0[adv] && r0[adv].rank) curRank = r0[adv].rank;
+      } catch (e) { /* 관직 캐시 없음 — 종사 가정 */ }
+      if (!isApprentice && curRank === 'jongsa' && s.n >= 10 && s.rate >= 60) items.push({ kind: 'rule', title: `승격 카드: ${adv} 참군(x2)`, basis: `${s.n}건 원시 적중률 ${s.rate}% (기준 10건+·60%+ — 신뢰도와 별개)`, recommend: '승인' });
+      if (!isApprentice && s.n >= 20 && s.rate < 45) items.push({ kind: 'rule', title: `가중 조정 카드: ${adv}`, basis: `${s.n}건 원시 적중률 ${s.rate}% (기준 20건+·45% 미만 — 자르지 않고 가중만)`, recommend: '보류' });
+      if (isApprentice && s.n >= 10) items.push({ kind: 'rule', title: `종사 승격 카드: ${adv}(견습)`, basis: `채점 ${s.n}건 원시 적중률 ${s.rate}% (견습 승격 기준 10건+)`, recommend: '승인' });
     }
     if (!items.length) items.push({ kind: 'info', title: '책사 심사 해당 없음', basis: '기준 충족 책사·교훈 없음', recommend: '승인' });
     items.forEach((it, i) => cards.push(Object.assign({ id: `Q5-${i + 1}` }, it)));
@@ -125,7 +133,7 @@ function buildCards(date, opts) {
       const judged = ev.filter((r) => ['success', 'fail'].includes(r.result));
       if (judged.length >= 10) {
         const hitRate = pct1(judged.filter((r) => r.result === 'success').length / judged.length);
-        cards.push({ id: 'Q6', kind: hitRate < 50 ? 'rule' : 'info', title: hitRate < 50 ? 'C1 날씨 판정 개선 카드' : 'C1 날씨 판정 유지', basis: `판정 ${judged.length}건 적중 ${hitRate}%${hitRate < 50 ? ' (50% 미만 — 개선안 심사)' : ''}`, recommend: hitRate < 50 ? '승인' : '승인' });
+        cards.push({ id: 'Q6', kind: hitRate < 50 ? 'rule' : 'info', title: hitRate < 50 ? 'C1 날씨 판정 개선 카드' : 'C1 날씨 판정 유지', basis: `판정 ${judged.length}건 적중 ${hitRate}%${hitRate < 50 ? ' (50% 미만 — 개선안 심사)' : ''}`, recommend: '승인' });
       } else {
         cards.push({ id: 'Q6', kind: 'info', title: '패턴(C1 등) 판정 보류', basis: `C1 판정 ${judged.length}건 (기준 10건+) — 화공 필터 기회비용·반등장 소외는 군영.md 메모 참조(표본 부족)`, recommend: '승인' });
       }
@@ -166,6 +174,12 @@ async function runMarch(date, opts) {
   fs.mkdirSync(repDir, { recursive: true });
   const file = path.join(repDir, `분기카드-${date.replace(/-/g, '')}.md`);
   if (fs.existsSync(file)) return { file, created: false };
+  // 분기 멱등(군사 지적 048 중4 후속): 날짜가 밀려도(3/3 가동 등) 같은 분기엔 1회만 —
+  // state의 기존 카드가 같은 분기(같은 연-분기)면 재생성하지 않는다.
+  const prev = state.read('quarter_cards', opts);
+  if (prev && prev.date && prev.date.slice(0, 7) === date.slice(0, 7)) {
+    return { file: path.join(repDir, `분기카드-${prev.date.replace(/-/g, '')}.md`), created: false };
+  }
   const cards = buildCards(date, opts);
   const L = [`# 분기 승인 카드 (자동 채점 — 지령 048 F, ${date})`, '',
     '카드만 — 설정·매매 규칙은 자동으로 바뀌지 않는다. 적용은 군주가 quarter-apply 또는 수동.', '',

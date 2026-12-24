@@ -59,7 +59,7 @@ test('A-3: 소집 — council 경로로 의견 표(정식 + 견습 조운), 주�
   } finally { rm(dir); }
 });
 
-test('B-1: 토큰 — 1회용·같은 request_id 재사용·당일 15:00 만료', () => {
+test('B-1: 토큰 — 1회용·같은 request_id 재사용·당일 15:00 만료', async () => {
   const dir = makeTmpDir();
   try {
     const draft = { account_type: 'real', symbol: '069500', side: 'buy', qty: 1, price: 82000, request_id: 'core-long-20270105-069500' };
@@ -70,8 +70,8 @@ test('B-1: 토큰 — 1회용·같은 request_id 재사용·당일 15:00 만료'
     const t2 = exec.issueToken(draft, { dataDir: dir, now });
     assert.equal(t2.token, t1.token, '같은 request_id 미사용 토큰 재사용(중복 발급 없음)');
     // 15:00 이후 만료
-    return exec.handleCallback(`exec:${t1.token}`, { dataDir: dir, now: new Date('2027-01-05T15:01:00+09:00') })
-      .then((r) => assert.match(r.reply, /만료/));
+    const r = await exec.handleCallback(`exec:${t1.token}`, { dataDir: dir, now: new Date('2027-01-05T15:01:00+09:00') });
+    assert.match(r.reply, /만료/);
   } finally { rm(dir); }
 });
 
@@ -214,7 +214,7 @@ test('배선: shadow 잡(video_1540·연말·3/2 카드)·listener 라우팅(콜
   const sh = fs.readFileSync(path.join(__dirname, '..', 'src', 'shadow.js'), 'utf8');
   assert.ok(/video_1540/.test(sh), '전황 영상 15:40 잡');
   assert.ok(/runIfYearEnd/.test(sh), '연말 결산 배선');
-  assert.ok(/2027-03-02/.test(sh) && /runMarch/.test(sh), '3/2 분기 카드 배선');
+  assert.ok(/2027-03-01/.test(sh) && /runMarch/.test(sh), '3월 첫 가동 거래일 분기 카드 배선(하드코딩 3/2 제거 — 군사 지적 중4)');
   const li = fs.readFileSync(path.join(__dirname, '..', 'src', 'telegram_listener.js'), 'utf8');
   assert.ok(/callback_query/.test(li), '콜백 라우팅');
   assert.ok(/handleCouncilCall/.test(li), '소집 라우팅');

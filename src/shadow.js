@@ -1334,8 +1334,9 @@ async function runOnce(opts) {
     if (y.ran && y.created) logJob('run', 'year_report', date, opts, { file: y.file });
   } catch (e) { /* 결산 실패 — 기록만(다음 틱 재시도) */ }
 
-  // 3월 분기 자동 채점 카드(지령 048 E·F): 2027-03-02 아침 1회(멱등 — 파일 존재)
-  if (date === '2027-03-02' && minutes >= toMin('08:35')) {
+  // 3월 분기 자동 채점 카드(지령 048 E·F): 2027-03-01 이후 '첫 가동 거래일' 아침(멱등 —
+  // 파일 존재. 군사 지적 048 중4: 3/2 당일 PC가 꺼져 있어도 다음 가동일에 생성된다).
+  if (date >= '2027-03-01' && date <= '2027-03-31' && minutes >= toMin('08:35')) {
     try {
       const qc = require('./quarter_cards');
       const q = await qc.runMarch(date, opts);

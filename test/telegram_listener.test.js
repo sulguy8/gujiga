@@ -214,12 +214,31 @@ test('폭주 가드: 폴링당 응답 처리 상한 20건 — 남은 건 다음 
   }
 });
 
-test('표면: 수신 모듈에 주문 경로가 없다(gate·kis_adapter 미참조, 토큰 수수 API 금지)', () => {
+test('표면(지령 048 갱신): 주문 경로는 버튼 콜백→telegram_exec 하나뿐 — 그 외 직접 참조 0', () => {
   const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'telegram_listener.js'), 'utf8');
-  assert.ok(!/require\(['"]\.\/(gate|kis_adapter)['"]\)/.test(src), '주문 모듈 미참조');
+  // listener 자신은 gate·kis_adapter를 직접 require하지 않는다(주문은 telegram_exec 위임 1경로)
+  assert.ok(!/require\(['"]\.\/(gate|kis_adapter)['"]\)/.test(src), '주문 모듈 직접 미참조');
+  const execRefs = src.match(/require\(['"]\.\/telegram_exec['"]\)/g) || [];
+  assert.equal(execRefs.length, 1, '주문 위임(telegram_exec)은 콜백 분기 한 곳뿐');
+  assert.ok(src.indexOf("require('./telegram_exec')") > src.indexOf('u.callback_query'), '위임은 callback_query 분기 안');
+  // 텍스트 명령 경로(STOP·현황·소집·자유 질문)는 조회 전용 모듈(telegram_chat)만
   for (const k of Object.keys(listener)) {
     assert.ok(!/token/i.test(k), `토큰 수수 API 금지: ${k}`);
   }
   assert.equal(typeof listener.pollOnce, 'function');
   assert.equal(typeof listener.statusText, 'function');
+});
+
+test('보안(지령 048): 비허용 chat_id의 callback_query는 무응답(토큰 소진·주문 0)', async () => {
+  const dir = setupDir();
+  const cbUpdate = { update_id: 900, callback_query: { id: 'cb1', from: { id: 999999 }, data: 'exec:aaaaaaaaaaaaaaaaaa' } };
+  const tg = await fakeTg([cbUpdate]);
+  try {
+    const r = await listener.pollOnce({ dataDir: dir, telegramUrl: tg.url });
+    assert.equal(tg.sent.length, 0, '무응답(존재 노출 방지)');
+    assert.equal(r.ignored >= 1, true, '무시 집계');
+  } finally {
+    await tg.close();
+    rm(dir);
+  }
 });

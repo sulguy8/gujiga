@@ -70,8 +70,18 @@ function recordIncident(reason, opts) {
   const p = state.read(PROBATION_STATE, opts) || { registered_at: todayKst(opts), incidents: [], cleared: false };
   p.incidents = p.incidents || [];
   p.incidents.push({ at: new Date().toISOString(), reason: String(reason).slice(0, 120) });
-  if (p.cleared !== true) p.cleared = false; // 수습 중 오작동 — 개방 보류(이미 개방됐으면 유지, 보고로 알림)
+  const wasCleared = p.cleared === true;
+  if (!wasCleared) p.cleared = false; // 수습 중 오작동 — 개방 보류
   state.write(PROBATION_STATE, p, Object.assign({ message: `state: 텔레그램 [실행] 오작동 기록(${String(reason).slice(0, 40)})` }, opts));
+  // 개방 '후' 오작동(군사 지적 048 중3): 자동 폐쇄는 하지 않되(실전 회군 경로를 막지 않기 위해)
+  // 군주에게 즉시 보고 — 폐쇄 여부는 군주 결정(STOP이 비상 수단).
+  if (wasCleared) {
+    try {
+      const notify = require('./notify');
+      notify.send({ kind: 'exec_incident', title: '[실행] 오작동(개방 상태)', body: `실전 개방 중 오작동: ${String(reason).slice(0, 100)} - 개방은 유지됨. 폐쇄가 필요하면 STOP 또는 군주 점검.` }, opts).catch(() => {});
+    } catch (e) { /* 알림 실패 — 장부 기록은 남음 */ }
+  }
+  return { wasCleared };
 }
 
 // 출사표에 1회용 토큰 발급 — 반환 { token, buttons } (발송은 호출자: notify.send(event.buttons)).
@@ -85,8 +95,8 @@ function issueToken(draft, opts) {
   if (dup) return { token: dup.token, buttons: buttonsFor(dup.token), reused: true };
   const token = crypto.randomBytes(9).toString('hex');
   st.tokens.push({ token, date: today, draft, used: false, issued_at: new Date().toISOString() });
-  // 지난 날짜·사용 토큰 청소(상태 비대 방지)
-  st.tokens = st.tokens.filter((t) => t.date === today || !t.used);
+  // 지난 날짜 토큰 청소(상태 비대 방지 — 미사용이어도 만료라 보관 가치 0, 군사 지적 048 하6)
+  st.tokens = st.tokens.filter((t) => t.date === today);
   state.write(TOKENS_STATE, st, Object.assign({ message: `state: [실행] 토큰 발급(${draft.symbol} ${draft.qty}주)` }, opts));
   logExec({ type: 'token_issued', token_tail: token.slice(-4), symbol: draft.symbol, qty: draft.qty, price: draft.price, request_id: draft.request_id || null }, opts);
   return { token, buttons: buttonsFor(token) };
@@ -148,8 +158,11 @@ async function handleCallback(data, opts) {
   let probSwitched = false;
   if (!prob.cleared && draft.account_type === 'real') {
     // 수습: 모의 계좌로만 — 실전 출사표를 모의로 전환 실행(표시). 모의 매수는 nation 필수.
+    // probation_drill(군사 지적 048 중1): 리허설 표식 — 세력전 집계(nation.computeLedger)가
+    // 이 행을 제외해 촉 성적·분기 카드·연말 결산이 오염되지 않는다.
     draft.account_type = 'paper';
     if (!draft.nation) draft.nation = 'chok';
+    draft.probation_drill = true;
     probSwitched = true;
   }
   markUsed(st, t, 'exec', opts); // 제출 '전' 소진 — 더블클릭·재전송으로 2중 제출 방지(1회용 보장)
@@ -157,9 +170,9 @@ async function handleCallback(data, opts) {
   try {
     r = await gate.submit(draft, opts);
   } catch (e) {
-    recordIncident(`submit_throw: ${e.message}`, opts);
+    const inc1 = recordIncident(`submit_throw: ${e.message}`, opts);
     logExec({ type: 'exec_error', token_tail: token.slice(-4), error: String(e.message || '').slice(0, 120) }, opts);
-    return { reply: `[오류] 제출 실패(${String(e.message || '').slice(0, 80)}) - 오작동 기록·개방 보류. 재시도는 새 출사표로.` };
+    return { reply: `[오류] 제출 실패(${String(e.message || '').slice(0, 80)}) - 오작동 기록·${inc1.wasCleared ? '개방 유지(군주 점검 요망)' : '개방 보류'}. 재시도는 새 출사표로.` };
   }
   if (r.ok) {
     logExec({ type: 'exec_ok', token_tail: token.slice(-4), symbol: draft.symbol, account: draft.account_type, odno: r.result && r.result.odno || null }, opts);
@@ -171,9 +184,9 @@ async function handleCallback(data, opts) {
     logExec({ type: 'exec_blocked', token_tail: token.slice(-4), reason: r.reason }, opts);
     return { reply: `[관문 차단] ${r.reason}${r.detail && r.detail.note ? ` - ${r.detail.note}` : ''} (규칙 정상 동작 - 주문 미전송)` };
   }
-  recordIncident(`submit_fail: ${r.error || r.reason || 'unknown'}`, opts);
+  const inc2 = recordIncident(`submit_fail: ${r.error || r.reason || 'unknown'}`, opts);
   logExec({ type: 'exec_fail', token_tail: token.slice(-4), error: String(r.error || '').slice(0, 120), unknown: r.unknown === true }, opts);
-  return { reply: `[실패] ${String(r.error || '전송 실패').slice(0, 100)}${r.unknown ? ' - 결과 불명: 주문체결조회 확인 필수, 재전송 금지' : ''} - 오작동 기록` };
+  return { reply: `[실패] ${String(r.error || '전송 실패').slice(0, 100)}${r.unknown ? ' - 결과 불명: 주문체결조회 확인 필수, 재전송 금지' : ''} - 오작동 기록·${inc2.wasCleared ? '개방 유지(군주 점검 요망)' : '개방 보류'}` };
 }
 
 module.exports = { issueToken, handleCallback, probationStatus, recordIncident, tradingDaysSince, PROBATION_DAYS };

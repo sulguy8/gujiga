@@ -528,6 +528,8 @@ async function submit(draft, opts) {
     // 칸 표시(지령 045): 장기 칸 체결은 positions 복원 시 slot을 이어받는다(매복 체결 포함).
     // long은 실전 코어 종목만 유효(slotOf — 위장 무효, 군사 지적 045)
     slot: slotOf(draft),
+    // 수습 리허설 표식(지령 048 — 군사 지적 중1): 세력전 집계가 이 행을 제외한다
+    probation_drill: draft.probation_drill === true ? true : undefined,
     confirmed: draft.user_confirmed === true, reason: draft.reason || null,
     created_by: draft.created_by || null,
   };

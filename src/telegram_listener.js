@@ -8,8 +8,10 @@
 // 보안(지령 034 B2):
 //  - 허용 chat_id 1개: secret 'telegram_bot'의 chat_id와 일치하는 메시지만 처리(그 외 무응답·기록만).
 //  - 토큰은 DPAPI secret로만 — 인자·로그에 평문 0(notify.js와 같은 규율).
-//  - [실행]/[보류] 주문 버튼은 설계만(3월 분기 회의 승인 뒤 구현) — 이 모듈에 주문 경로 없음
-//    (gate·kis_adapter 미require — STOP은 guard의 stop_file 생성뿐).
+//  - 주문 경로는 '단 하나': [실행]/[보류] 버튼 콜백 → telegram_exec(1회용 토큰·2단계 확인·
+//    수습 10거래일 모의) → gate 정상 경로(지령 048 B — 군주 상책 12/24, 안건 7 앞당김).
+//    이 파일 자체는 gate·kis_adapter를 직접 require하지 않으며, 텍스트 명령(STOP·현황·소집·
+//    자유 질문)은 전부 조회 전용이다.
 //  - STOP 해제는 군주가 파일 삭제로만(원격 해제 명령 없음 — 비상 정지는 한 방향).
 
 const fs = require('node:fs');
