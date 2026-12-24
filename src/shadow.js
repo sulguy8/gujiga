@@ -1315,6 +1315,37 @@ async function runOnce(opts) {
     ran.push('compare_1540');
   }
 
+  // 15:40 일일 전황 영상(지령 048 C — 안건 8): GIF 생성·텔레그램 발송. 실패해도 다른 기능 영향 0.
+  if (minutes >= toMin('15:40') && !hasRec(log, 'video_1540', date)) {
+    try {
+      const dv = require('./daily_video');
+      const v = await dv.runDaily(date, opts);
+      logJob('run', 'video_1540', date, opts, { created: v.created, sent: v.sent && v.sent.ok });
+    } catch (e) {
+      logJob('note', 'video_1540', date, opts, { note: `전황 영상 실패(기능 영향 0): ${String(e.message || '').slice(0, 80)}` });
+    }
+    ran.push('video_1540');
+  }
+
+  // 연말 결산(지령 048 D): 직전 거래일이 작년이면 1회 생성·발송(멱등 — 파일 존재)
+  try {
+    const yr = require('./year_report');
+    const y = await yr.runIfYearEnd(date, opts);
+    if (y.ran && y.created) logJob('run', 'year_report', date, opts, { file: y.file });
+  } catch (e) { /* 결산 실패 — 기록만(다음 틱 재시도) */ }
+
+  // 3월 분기 자동 채점 카드(지령 048 E·F): 2027-03-01 이후 '첫 가동 거래일' 아침(멱등 —
+  // 파일 존재. 군사 지적 048 중4: 3/2 당일 PC가 꺼져 있어도 다음 가동일에 생성된다).
+  if (date >= '2027-03-01' && date <= '2027-03-31' && minutes >= toMin('08:35')) {
+    try {
+      const qc = require('./quarter_cards');
+      const q = await qc.runMarch(date, opts);
+      if (q.created) logJob('run', 'quarter_cards', date, opts, { count: q.count });
+    } catch (e) {
+      logJob('note', 'quarter_cards', date, opts, { note: `분기 카드 실패: ${String(e.message || '').slice(0, 80)}` });
+    }
+  }
+
   // 15:50 gujiga-data 백업(지령 005) — 하루 1회. 주문 경로와 무관, 실패해도 기록만.
   if (minutes >= toMin('15:50') && !hasRec(log, 'backup_1550', date)) {
     const b = backup.runBackup({ dataDir: opts.dataDir });

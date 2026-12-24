@@ -8,8 +8,10 @@
 // 보안(지령 034 B2):
 //  - 허용 chat_id 1개: secret 'telegram_bot'의 chat_id와 일치하는 메시지만 처리(그 외 무응답·기록만).
 //  - 토큰은 DPAPI secret로만 — 인자·로그에 평문 0(notify.js와 같은 규율).
-//  - [실행]/[보류] 주문 버튼은 설계만(3월 분기 회의 승인 뒤 구현) — 이 모듈에 주문 경로 없음
-//    (gate·kis_adapter 미require — STOP은 guard의 stop_file 생성뿐).
+//  - 주문 경로는 '단 하나': [실행]/[보류] 버튼 콜백 → telegram_exec(1회용 토큰·2단계 확인·
+//    수습 10거래일 모의) → gate 정상 경로(지령 048 B — 군주 상책 12/24, 안건 7 앞당김).
+//    이 파일 자체는 gate·kis_adapter를 직접 require하지 않으며, 텍스트 명령(STOP·현황·소집·
+//    자유 질문)은 전부 조회 전용이다.
 //  - STOP 해제는 군주가 파일 삭제로만(원격 해제 명령 없음 — 비상 정지는 한 방향).
 
 const fs = require('node:fs');
@@ -87,6 +89,29 @@ async function pollOnce(opts) {
     // 남은 건 offset을 전진시키지 않아 다음 틱이 이어받는다(틱 장기 점유 방지).
     if (handled >= MAX_HANDLED_PER_POLL) break;
     st.offset = Math.max(st.offset, (u.update_id || 0) + 1);
+    // [실행]/[보류] 버튼 콜백(지령 048 B) — telegram_exec(관문 정상 경로)에 위임
+    if (u.callback_query) {
+      const cb = u.callback_query;
+      const cbFrom = String(cb.from && cb.from.id);
+      if (cbFrom !== String(cred.chat_id)) { ignored++; continue; } // 허용 chat_id만
+      try {
+        // 분기 카드 '전부 추천대로'(지령 048 F) — 승인 기록만(설정 자동 변경 0)
+        const r = /^qall:/.test(String(cb.data || ''))
+          ? require('./quarter_cards').handleQuarterCallback(cb.data, opts)
+          : await require('./telegram_exec').handleCallback(cb.data, opts); // 지연 require — 조회 전용 경로(chat)와 분리 유지
+        await httpJson(base, `/bot${cred.token}/answerCallbackQuery`, { callback_query_id: cb.id });
+        if (r && r.reply) {
+          await httpJson(base, `/bot${cred.token}/sendMessage`, Object.assign(
+            { chat_id: cred.chat_id, text: r.reply },
+            r.buttons ? { reply_markup: { inline_keyboard: r.buttons } } : {}));
+        }
+        logRx({ type: 'callback', ok: true }, opts);
+      } catch (e) {
+        logRx({ type: 'callback', ok: false, error: String(e.message || '').slice(0, 120) }, opts);
+      }
+      handled++;
+      continue;
+    }
     const msg = u.message;
     if (!msg || !msg.text) continue;
     const from = String(msg.chat && msg.chat.id);
@@ -115,9 +140,28 @@ async function pollOnce(opts) {
       await httpJson(base, `/bot${cred.token}/sendMessage`, { chat_id: cred.chat_id, text: statusText(opts) });
       logRx({ type: 'status' }, opts);
       handled++;
+    } else if (/^소집\s+/.test(text)) {
+      // 책사 소집(지령 048 A — 조회 전용): council 경로로 의견 표 회신
+      try {
+        const chat = require('./telegram_chat');
+        const r = await chat.handleCouncilCall(text.replace(/^소집\s+/, ''), opts);
+        await httpJson(base, `/bot${cred.token}/sendMessage`, { chat_id: cred.chat_id, text: r.reply });
+        logRx({ type: 'council_call' }, opts);
+      } catch (e) {
+        logRx({ type: 'council_call', ok: false, error: String(e.message || '').slice(0, 120) }, opts);
+      }
+      handled++;
     } else {
-      await httpJson(base, `/bot${cred.token}/sendMessage`, { chat_id: cred.chat_id, text: '명령: 현황(조회) · STOP(비상 정지 - 전 주문 차단). 주문 버튼은 3월 분기 회의 승인 뒤.' });
-      logRx({ type: 'help', text_len: text.length }, opts);
+      // 자유 질문(지령 048 A — 조회 전용): 군사 엔진 chat(무도구)·일일 상한 30회
+      try {
+        const chat = require('./telegram_chat');
+        const r = await chat.handleQuestion(text, opts);
+        await httpJson(base, `/bot${cred.token}/sendMessage`, { chat_id: cred.chat_id, text: r.reply });
+        logRx({ type: 'chat', text_len: text.length }, opts);
+      } catch (e) {
+        await httpJson(base, `/bot${cred.token}/sendMessage`, { chat_id: cred.chat_id, text: '명령: 현황 · STOP · 소집 [안건] · 그 밖 텍스트는 자유 질문(일일 30회).' });
+        logRx({ type: 'chat', ok: false, error: String(e.message || '').slice(0, 120) }, opts);
+      }
       handled++;
     }
   }

@@ -122,6 +122,16 @@ function realOrderAllowed(draft, opts) {
   if (by === 'aside_chat') {
     return draft.user_confirmed === true && typeof draft.reason === 'string' && draft.reason.trim().length > 0;
   }
+  if (by === 'telegram') {
+    // 텔레그램 [실행](지령 048 B): 정책 true여도 '수습 10거래일 오작동 0' 통과(cleared) 전엔
+    // 실전 전송 불가 — telegram_exec가 모의로 전환하지만 여기서도 2중으로 막는다(fail-closed).
+    let cleared = false;
+    try {
+      const p = state.read('telegram_exec_probation', opts);
+      cleared = !!(p && p.cleared === true);
+    } catch (e) { cleared = false; }
+    return cleared && draft.user_confirmed === true && typeof draft.reason === 'string' && draft.reason.trim().length > 0;
+  }
   return true;
 }
 
@@ -518,6 +528,10 @@ async function submit(draft, opts) {
     // 칸 표시(지령 045): 장기 칸 체결은 positions 복원 시 slot을 이어받는다(매복 체결 포함).
     // long은 실전 코어 종목만 유효(slotOf — 위장 무효, 군사 지적 045)
     slot: slotOf(draft),
+    // 수습 리허설 표식(지령 048 — 군사 지적 중1): 세력전 집계가 이 행을 제외한다.
+    // telegram 경로에서만 기록(군사 재확인 메모 2 — 다른 경로가 이 플래그로 세력전
+    // 집계를 빠져나가는 스푸핑 여지 봉쇄).
+    probation_drill: draft.probation_drill === true && draft.created_by === 'telegram' ? true : undefined,
     confirmed: draft.user_confirmed === true, reason: draft.reason || null,
     created_by: draft.created_by || null,
   };

@@ -25,7 +25,7 @@ const paths = require('./paths');
 const orderDraft = require('./order_draft');
 
 // 기능(ARC-007 + ARC-008): 군의 해석·출사표 초안·전략 건의·통찰·밤사이 시세 웹 검색.
-const FEATURES = new Set(['counsel', 'draft', 'advise', 'insight', 'overnight']);
+const FEATURES = new Set(['counsel', 'draft', 'advise', 'insight', 'overnight', 'chat']);
 
 // --- 무도구 실행 격리 (군사 검토 반영) ---
 // claude 2.1.216 확인: `--tools ""` = 내장 도구 전부 비활성("disable all tools").
@@ -153,6 +153,8 @@ const OUTPUT_HINT = {
     'JSON 출사표: { symbol, side, account_type, nation?, entry_low, entry_high, stop_price, target_price, deadline, troops, rationale }',
   advise: 'JSON: { criterion: 1~4, evidence, change_plan, keep_plan }',
   insight: 'JSON: { anecdotes:[1~2], options:{top,mid,low}, recommend, note:"최종 선택은 군주" }',
+  // 자유 질문(지령 048 A — 텔레그램): 결론 먼저·짧게·표 가능·이모지/em dash 금지(군주 말투 규칙).
+  chat: 'JSON: { "answer": "질문에 대한 짧은 답(600자 안) - 결론 먼저, 필요하면 | 구분 표, 이모지와 em dash 금지, 숫자는 신뢰 입력만 인용" }',
 };
 
 // 마크다운 코드 펜스(```json … ```)에 싸인 JSON을 벗겨낸다. 펜스 밖 부가 설명은 무시.

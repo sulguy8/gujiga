@@ -73,7 +73,7 @@ function defaultOsSender(payload) {
 }
 
 // --- 텔레그램: node http/https 직접 호출(외부 패키지 0) ---
-function postTelegram(baseUrl, token, chatId, text) {
+function postTelegram(baseUrl, token, chatId, text, buttons) {
   return new Promise((resolve) => {
     let u;
     try {
@@ -82,7 +82,7 @@ function postTelegram(baseUrl, token, chatId, text) {
       return resolve({ ok: false, error: 'telegram_url_invalid' });
     }
     const mod = u.protocol === 'http:' ? http : https;
-    const body = JSON.stringify({ chat_id: chatId, text });
+    const body = JSON.stringify(Object.assign({ chat_id: chatId, text }, Array.isArray(buttons) && buttons.length ? { reply_markup: { inline_keyboard: buttons } } : {})); // 버튼(지령 048 B — [실행]/[보류])
     const req = mod.request(u, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body) },
@@ -132,7 +132,7 @@ async function send(event, opts) {
         const text = [`[${event.title || event.kind}]`, cleanBody,
           Object.entries(clean).map(([k, v]) => `${k}=${v}`).join(' ')].filter(Boolean).join('\n');
         const base = opts.telegramUrl || 'https://api.telegram.org';
-        result.telegram = await postTelegram(base, cred.token, cred.chat_id, text);
+        result.telegram = await postTelegram(base, cred.token, cred.chat_id, text, event.buttons);
       }
     } catch (e) {
       result.telegram = { ok: false, error: 'telegram_failed' }; // 토큰·상세 미노출

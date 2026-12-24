@@ -72,7 +72,9 @@ function computeLedger(opts, quotes) {
   }
   const violations = [];
 
-  const fills = readOrderLog(opts).filter((r) => r.account_type === 'paper' && ['filled', 'partial'].includes(r.status));
+  // 수습 리허설 제외(지령 048 — 군사 지적 중1): 텔레그램 [실행] 수습 기간의 모의 전환
+  // 주문(probation_drill)은 세력전 성적이 아니다 — 촉 장부 오염 방지.
+  const fills = readOrderLog(opts).filter((r) => r.account_type === 'paper' && ['filled', 'partial'].includes(r.status) && r.probation_drill !== true);
   for (const r of fills) {
     if (!r.nation || !NATIONS.includes(r.nation)) {
       violations.push(`무소속 모의 체결(nation 없음): ${r.symbol} ${r.side} ${r.amount}원 (${r.id})`);

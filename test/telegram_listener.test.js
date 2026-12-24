@@ -167,14 +167,14 @@ test('offset: 처리한 업데이트는 다음 폴링에서 다시 처리하지 
   }
 });
 
-test('안내: 모르는 명령엔 사용법만 답한다(주문 경로 없음)', async () => {
+test('안내→자유 질문(지령 048 A): 일반 텍스트는 군사 엔진 chat — 엔진 부재면 안내(주문 경로 없음)', async () => {
   const dir = setupDir();
   const tg = await fakeTg([upd(500, Number(MY_CHAT), '삼성전자 10주 매수')]);
   try {
-    await listener.pollOnce({ dataDir: dir, telegramUrl: tg.url });
+    // claudeBin 부재 — chat degrade 안내로 답한다('현황' 명령 소개 포함). 주문은 어떤 경우에도 없다.
+    await listener.pollOnce({ dataDir: dir, telegramUrl: tg.url, claudeBin: 'no-such-cli-048' });
     assert.equal(tg.sent.length, 1);
-    assert.match(tg.sent[0].text, /현황.*STOP/s, '명령 안내');
-    assert.match(tg.sent[0].text, /3월/, '주문 버튼은 승인 뒤임을 안내');
+    assert.match(tg.sent[0].text, /군사 엔진 응답 없음|현황/, '자유 질문 degrade 안내');
   } finally {
     await tg.close();
     rm(dir);
@@ -214,12 +214,31 @@ test('폭주 가드: 폴링당 응답 처리 상한 20건 — 남은 건 다음 
   }
 });
 
-test('표면: 수신 모듈에 주문 경로가 없다(gate·kis_adapter 미참조, 토큰 수수 API 금지)', () => {
+test('표면(지령 048 갱신): 주문 경로는 버튼 콜백→telegram_exec 하나뿐 — 그 외 직접 참조 0', () => {
   const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'telegram_listener.js'), 'utf8');
-  assert.ok(!/require\(['"]\.\/(gate|kis_adapter)['"]\)/.test(src), '주문 모듈 미참조');
+  // listener 자신은 gate·kis_adapter를 직접 require하지 않는다(주문은 telegram_exec 위임 1경로)
+  assert.ok(!/require\(['"]\.\/(gate|kis_adapter)['"]\)/.test(src), '주문 모듈 직접 미참조');
+  const execRefs = src.match(/require\(['"]\.\/telegram_exec['"]\)/g) || [];
+  assert.equal(execRefs.length, 1, '주문 위임(telegram_exec)은 콜백 분기 한 곳뿐');
+  assert.ok(src.indexOf("require('./telegram_exec')") > src.indexOf('u.callback_query'), '위임은 callback_query 분기 안');
+  // 텍스트 명령 경로(STOP·현황·소집·자유 질문)는 조회 전용 모듈(telegram_chat)만
   for (const k of Object.keys(listener)) {
     assert.ok(!/token/i.test(k), `토큰 수수 API 금지: ${k}`);
   }
   assert.equal(typeof listener.pollOnce, 'function');
   assert.equal(typeof listener.statusText, 'function');
+});
+
+test('보안(지령 048): 비허용 chat_id의 callback_query는 무응답(토큰 소진·주문 0)', async () => {
+  const dir = setupDir();
+  const cbUpdate = { update_id: 900, callback_query: { id: 'cb1', from: { id: 999999 }, data: 'exec:aaaaaaaaaaaaaaaaaa' } };
+  const tg = await fakeTg([cbUpdate]);
+  try {
+    const r = await listener.pollOnce({ dataDir: dir, telegramUrl: tg.url });
+    assert.equal(tg.sent.length, 0, '무응답(존재 노출 방지)');
+    assert.equal(r.ignored >= 1, true, '무시 집계');
+  } finally {
+    await tg.close();
+    rm(dir);
+  }
 });
