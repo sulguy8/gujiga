@@ -61,9 +61,13 @@ function collectNumbers(obj, out) {
 
 function verifyNumbers(text, inputs) {
   const allowed = collectNumbers(inputs);
-  // 날짜·시각은 검증 대상에서 제거
+  // 날짜·시각은 검증 대상에서 제거.
+  // 지수·상품 '명칭'의 숫자도 제거(지령 050 — 12/24·12/28 사고): LLM rationale의
+  // 'S&P500' 같은 명칭 속 500을 미지 수치로 오판해 signal1이 통째로 버려지고
+  // '미확인(보수)'로 떨어졌다. 명칭은 수치 인용이 아니다 — 단독 수치 500은 계속 차단.
   const cleaned = String(text)
     .replace(/,/g, '')
+    .replace(/S&P ?500|나스닥 ?100|코스피 ?200|KODEX ?200|TIGER ?200|러셀 ?2000|닛케이 ?225|CSI ?300|FTSE ?100|다우 ?30/gi, ' ')
     .replace(/\d{4}-\d{2}-\d{2}/g, ' ')
     .replace(/\d{8}/g, ' ')
     .replace(/\d{1,2}:\d{2}/g, ' ');
