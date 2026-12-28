@@ -17,16 +17,7 @@ const benchmark = require('./benchmark');
 const won = (n) => (typeof n === 'number' && Number.isFinite(n) ? Math.round(n).toLocaleString('en-US') : '기록 없음');
 
 function ledgerRows(name, opts) {
-  const dir = paths.ledgerDir(paths.resolveDataDir(opts), name);
-  if (!fs.existsSync(dir)) return [];
-  const out = [];
-  for (const f of fs.readdirSync(dir).sort()) {
-    if (!f.endsWith('.jsonl')) continue;
-    for (const line of fs.readFileSync(path.join(dir, f), 'utf8').split('\n')) {
-      if (line.trim()) out.push(JSON.parse(line));
-    }
-  }
-  return out;
+  return require('./ledger').readAll(name, opts); // 공용 읽기(지령 051 — 중복 제거)
 }
 
 // '직전 거래일이 작년'인가 — 연말 결산 실행 창(새해 첫 거래일 전후, 멱등은 파일 존재로:

@@ -10,49 +10,17 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const { spawnSync } = require('node:child_process');
 const paths = require('./paths');
+const platform = require('./platform'); // OS 의존(DPAPI·PowerShell)은 platform.js 한 곳(지령 051)
 
 const MARKER = 'GJDPAPI1'; // 암호화 파일 1행 마커(평문 파일 오인 방지)
-
-// PowerShell에 stdin으로 들어온 UTF-8 텍스트를 Protect/Unprotect 해 base64로 출력하는 스크립트.
-// $input 전체를 읽어 처리 — 평문·암호문 어느 쪽도 명령줄 인자에 싣지 않는다.
-const PS_ENCRYPT = [
-  'Add-Type -AssemblyName System.Security;',
-  '$raw = [Console]::In.ReadToEnd();',
-  '$bytes = [Text.Encoding]::UTF8.GetBytes($raw);',
-  "$enc = [Security.Cryptography.ProtectedData]::Protect($bytes, $null, 'CurrentUser');",
-  '[Console]::Out.Write([Convert]::ToBase64String($enc));',
-].join(' ');
-
-const PS_DECRYPT = [
-  'Add-Type -AssemblyName System.Security;',
-  '$b64 = [Console]::In.ReadToEnd().Trim();',
-  '$enc = [Convert]::FromBase64String($b64);',
-  "$bytes = [Security.Cryptography.ProtectedData]::Unprotect($enc, $null, 'CurrentUser');",
-  '[Console]::Out.Write([Text.Encoding]::UTF8.GetString($bytes));',
-].join(' ');
-
-function runPs(script, stdinText) {
-  const r = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], {
-    input: Buffer.from(stdinText, 'utf8'),
-    encoding: 'utf8',
-    windowsHide: true,
-    maxBuffer: 8 * 1024 * 1024,
-  });
-  if (r.error || r.status !== 0 || typeof r.stdout !== 'string' || r.stdout.length === 0) {
-    // 실패 상세(stderr)에 값이 섞일 수 있으므로 메시지에 포함하지 않는다.
-    throw new Error('DPAPI 작업 실패(복호화 불가 또는 손상) — 같은 Windows 계정인지 확인');
-  }
-  return r.stdout;
-}
 
 // 평문 → DPAPI 암호문(base64). CurrentUser 귀속 — 다른 계정에서는 복호화 불가.
 function encrypt(plaintext) {
   if (typeof plaintext !== 'string') throw new Error('encrypt: 문자열만');
   // PowerShell stdin 왕복에서 손실될 수 있는 입력(끝 개행 등)을 보존하기 위해 base64로 감싼다.
   const wrapped = Buffer.from(plaintext, 'utf8').toString('base64');
-  return runPs(PS_ENCRYPT, wrapped);
+  return platform.protectBase64(wrapped);
 }
 
 // DPAPI 암호문(base64) → 평문.
@@ -60,7 +28,7 @@ function decrypt(blobBase64) {
   if (typeof blobBase64 !== 'string' || blobBase64.length === 0) {
     throw new Error('decrypt: 암호문이 비어 있음');
   }
-  const wrapped = runPs(PS_DECRYPT, blobBase64);
+  const wrapped = platform.unprotectBase64(blobBase64);
   try {
     return Buffer.from(wrapped, 'base64').toString('utf8');
   } catch (e) {

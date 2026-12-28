@@ -16,7 +16,6 @@ const path = require('node:path');
 const http = require('node:http');
 const https = require('node:https');
 const crypto = require('node:crypto');
-const { spawn } = require('node:child_process');
 
 const ledger = require('./ledger');
 const secret = require('./secret');
@@ -52,24 +51,10 @@ function sanitizeFields(fields) {
   return out;
 }
 
-// --- PC: Windows 기본 토스트(PowerShell WinRT, 외부 패키지 0) ---
+// --- PC 알림: OS 의존은 platform.js 한 곳(지령 051 — 맥 이식 대비) ---
 // 기본 발송기. 테스트는 opts.osSender로 대체한다.
 function defaultOsSender(payload) {
-  const title = String(payload.title || '구지가').replace(/"/g, "'");
-  const body = String(payload.body || '').replace(/"/g, "'");
-  const link = String(payload.deeplink || '').replace(/"/g, "'");
-  const ps = [
-    "[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType=WindowsRuntime] | Out-Null;",
-    "$xml = [Windows.Data.Xml.Dom.XmlDocument]::new();",
-    `$xml.LoadXml('<toast activationType="protocol" launch="${link}"><visual><binding template="ToastGeneric"><text>${title}</text><text>${body}</text></binding></visual></toast>');`,
-    "$toast = [Windows.UI.Notifications.ToastNotification]::new($xml);",
-    "[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('구지가').Show($toast);",
-  ].join(' ');
-  // 발송은 비동기 분리 실행(데몬 흐름 비차단) — 실패해도 호출측 결과에는 영향 없음.
-  const child = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', ps], {
-    windowsHide: true, detached: true, stdio: 'ignore',
-  });
-  child.unref();
+  require('./platform').sendToast(payload);
 }
 
 // --- 텔레그램: node http/https 직접 호출(외부 패키지 0) ---

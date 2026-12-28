@@ -172,18 +172,7 @@ function monthEndSafetyDay(month, opts) {
 }
 
 function readCoreLedger(opts) {
-  const paths2 = require('./paths');
-  const fs2 = require('node:fs');
-  const dir = paths2.ledgerDir(paths2.resolveDataDir(opts), 'core_ledger');
-  if (!fs2.existsSync(dir)) return [];
-  const out = [];
-  for (const f of fs2.readdirSync(dir).sort()) {
-    if (!f.endsWith('.jsonl')) continue;
-    for (const line of fs2.readFileSync(require('node:path').join(dir, f), 'utf8').split('\n')) {
-      if (line.trim()) out.push(JSON.parse(line));
-    }
-  }
-  return out;
+  return ledger.readAll('core_ledger', opts); // 공용 읽기(지령 051 — 중복 제거)
 }
 
 // 그 달 장기 체결 수량(종목별) — order_log의 slot='long' 매수 체결(월 매칭)

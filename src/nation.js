@@ -53,12 +53,8 @@ function dedupeOrders(rows) {
 }
 
 function readOrderLog(opts) {
-  const d = paths.ledgerDir(paths.resolveDataDir(opts), 'order_log');
-  if (!fs.existsSync(d)) return [];
   // 완전 동일 사건의 이중 기록 방어(지령 035 E): 읽을 때만 거른다 — 원장 파일은 그대로.
-  return dedupeOrders(fs.readdirSync(d)
-    .filter((f) => f.endsWith('.jsonl'))
-    .flatMap((f) => fs.readFileSync(path.join(d, f), 'utf8').split('\n').filter(Boolean).map(JSON.parse))
+  return dedupeOrders(ledger.readAll('order_log', opts) // 공용 읽기(지령 051 — 중복 제거)
     .sort((a, b) => String(a.created_at).localeCompare(String(b.created_at))));
 }
 

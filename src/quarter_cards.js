@@ -23,16 +23,7 @@ const won = (n) => (typeof n === 'number' && Number.isFinite(n) ? Math.round(n).
 const pct1 = (x) => Math.round(x * 1000) / 10;
 
 function ledgerRows(name, opts) {
-  const dir = paths.ledgerDir(paths.resolveDataDir(opts), name);
-  if (!fs.existsSync(dir)) return [];
-  const out = [];
-  for (const f of fs.readdirSync(dir).sort()) {
-    if (!f.endsWith('.jsonl')) continue;
-    for (const line of fs.readFileSync(path.join(dir, f), 'utf8').split('\n')) {
-      if (line.trim()) out.push(JSON.parse(line));
-    }
-  }
-  return out;
+  return ledger.readAll(name, opts); // 공용 읽기(지령 051 — 중복 제거)
 }
 
 // 책사별 적중률(타이밍 5d) — { advisor: {n, hit, rate} }
