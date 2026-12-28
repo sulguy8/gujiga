@@ -42,6 +42,9 @@ test('변조 방지 불변: 입력에 없는 지수 절대값(5207.72)·임의 �
   assert.equal(gunshi.verifyNumbers('코스피 2000선 붕괴', INPUTS).ok, false, '코스피 2000 — 미지 수치 차단');
   // 겹침 순서: 명칭 + 뒤따르는 별도 수치 — 명칭만 지워지고 수치는 차단
   assert.equal(gunshi.verifyNumbers('S&P 500에서 500포인트 하락', INPUTS).ok, false, '명칭 뒤 단독 500 차단');
+  // 소수 연쇄 차단·문장 끝 마침표 허용(군사 재확인 050)
+  assert.equal(gunshi.verifyNumbers('S&P 500.5포인트', INPUTS).ok, false, '500.5 — 수치 차단');
+  assert.equal(gunshi.verifyNumbers('반등 주도는 코스피200.', INPUTS).ok, true, '문장 끝 마침표는 명칭');
 });
 
 test('기존 허용 불변: 입력 수치·작은 정수·관용 상수·날짜·시각', () => {
