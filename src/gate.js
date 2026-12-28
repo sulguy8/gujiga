@@ -60,16 +60,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // --- 유틸 ---
 function readLedger(dataDir, name) {
-  const d = paths.ledgerDir(dataDir, name);
-  if (!fs.existsSync(d)) return [];
-  const out = [];
-  for (const f of fs.readdirSync(d)) {
-    if (!f.endsWith('.jsonl')) continue;
-    for (const line of fs.readFileSync(path.join(d, f), 'utf8').split('\n')) {
-      if (line.trim()) out.push(JSON.parse(line));
-    }
-  }
-  return out;
+  return ledger.readAll(name, { dataDir }); // 공용 읽기(지령 051 — 중복 제거)
 }
 
 // 일간 수익률 피어슨 상관계수(REQ-015 확정: 최근 60거래일)

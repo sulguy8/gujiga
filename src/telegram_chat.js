@@ -30,16 +30,7 @@ function todayStr(opts) {
 }
 
 function readRows(dataDir, name) {
-  const d = paths.ledgerDir(dataDir, name);
-  if (!fs.existsSync(d)) return [];
-  const out = [];
-  for (const f of fs.readdirSync(d)) {
-    if (!f.endsWith('.jsonl')) continue;
-    for (const line of fs.readFileSync(path.join(d, f), 'utf8').split('\n')) {
-      if (line.trim()) out.push(JSON.parse(line));
-    }
-  }
-  return out;
+  return ledger.readAll(name, { dataDir }); // 공용 읽기(지령 051 — 중복 제거)
 }
 
 // 오늘 질문 사용량(telegram_chat_log 기준 — strategist 공용 상한(8회)과 분리 집계)

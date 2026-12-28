@@ -42,5 +42,21 @@ function append(name, record, opts) {
   return file;
 }
 
-// 의도적으로 append만 노출한다 — 수정·삭제 함수는 두지 않는다(AC1·TST-001 시나리오3).
-module.exports = { append };
+// 전체 읽기(지령 051 — 20여 파일에 중복이던 jsonl 읽기를 한 곳으로).
+// append-only 불변식은 그대로다: 이 함수는 '읽기'만 하며 수정·삭제 API는 여전히 없다.
+// 월별 파일을 이름순(= 시간순)으로 읽는다. 파싱 실패는 기존 중복 구현들과 같이 throw.
+function readAll(name, opts) {
+  const dir = paths.ledgerDir(paths.resolveDataDir(opts), name);
+  if (!fs.existsSync(dir)) return [];
+  const out = [];
+  for (const f of fs.readdirSync(dir).sort()) {
+    if (!f.endsWith('.jsonl')) continue;
+    for (const line of fs.readFileSync(path.join(dir, f), 'utf8').split('\n')) {
+      if (line.trim()) out.push(JSON.parse(line));
+    }
+  }
+  return out;
+}
+
+// 수정·삭제 함수는 두지 않는다(AC1·TST-001 시나리오3) — append + 읽기(readAll)만.
+module.exports = { append, readAll };

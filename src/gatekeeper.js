@@ -85,16 +85,7 @@ function asideDraft(env, side, symbol, qty, price, opt) {
 // 이 경로의 실전 전송은 정책상 잠김(created_by='ui'/'ai'/'system' — TSK-012 전) — 모의만 실제 동작.
 
 function readRows(dataDir, name) {
-  const d = paths.ledgerDir(dataDir, name);
-  if (!fs.existsSync(d)) return [];
-  const out = [];
-  for (const f of fs.readdirSync(d)) {
-    if (!f.endsWith('.jsonl')) continue;
-    for (const line of fs.readFileSync(path.join(d, f), 'utf8').split('\n')) {
-      if (line.trim()) out.push(JSON.parse(line));
-    }
-  }
-  return out;
+  return ledger.readAll(name, { dataDir }); // 공용 읽기(지령 051 — 중복 제거)
 }
 // 미결 출사표 = order_draft − 결정(draft_decision)된 것
 function pendingDrafts(dataDir) {

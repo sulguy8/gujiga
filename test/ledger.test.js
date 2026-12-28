@@ -76,15 +76,28 @@ test('시나리오2: 2번째 append → 2행째로 append(기존 행 불변)', (
 });
 
 // --- 시나리오 3: 공개 API 목록 검사 → 수정·삭제 함수 미존재(append만 노출) ---
-test('시나리오3: 원장 유틸 공개 API = append만 노출', () => {
+test('시나리오3: 원장 유틸 공개 API = append + readAll(읽기 전용)만 — 수정·삭제류 금지', () => {
+  // 지령 051: 20여 파일에 중복이던 jsonl 읽기를 readAll로 통합 — '읽기'는 append-only
+  // 불변식(감사 추적)을 깨지 않는다. 금지는 여전히 수정·삭제류 전부.
   const keys = Object.keys(ledger);
-  assert.deepEqual(keys.sort(), ['append'], '원장 모듈은 append만 노출해야 한다');
+  assert.deepEqual(keys.sort(), ['append', 'readAll'], '원장 모듈은 append·readAll만 노출해야 한다');
 
-  const forbidden = /update|modify|edit|delete|remove|rewrite|overwrite|truncate|unlink|patch/i;
+  const forbidden = /update|modify|edit|delete|remove|rewrite|overwrite|truncate|unlink|patch|write(?!.*read)/i;
   for (const k of keys) {
     assert.ok(!forbidden.test(k), `수정·삭제류 API가 없어야 한다: ${k}`);
   }
   assert.equal(typeof ledger.append, 'function', 'append는 함수여야 한다');
+  assert.equal(typeof ledger.readAll, 'function', 'readAll은 함수여야 한다');
+  // readAll이 파일을 바꾸지 않는지(읽기 전용) — mtime 불변으로 확인
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gujiga-l3-'));
+  try {
+    ledger.append('t', { id: 'a', created_at: '2026-01-01T00:00:00Z' }, { dataDir: dir });
+    const f = path.join(dir, 'ledger', 't', '2026-01.jsonl');
+    const before = fs.statSync(f).mtimeMs;
+    const rows = ledger.readAll('t', { dataDir: dir });
+    assert.equal(rows.length, 1);
+    assert.equal(fs.statSync(f).mtimeMs, before, 'readAll은 파일을 건드리지 않는다');
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
 // --- 시나리오 4: 상태 파일 write 후 read → 쓴 값 그대로 반환 + Git 커밋 생성 ---

@@ -34,17 +34,10 @@ function num(n, d) {
 }
 
 // ---- 데이터 모으기(전부 기존 출처 — 읽기만) ----
-function readLedger(dataDir, name, max) {
-  const d = paths.ledgerDir(dataDir, name);
-  if (!fs.existsSync(d)) return [];
-  const out = [];
-  for (const f of fs.readdirSync(d).sort()) {
-    if (!f.endsWith('.jsonl')) continue;
-    for (const line of fs.readFileSync(path.join(d, f), 'utf8').split('\n')) {
-      if (line.trim()) out.push(JSON.parse(line));
-    }
-  }
-  return max ? out.slice(-max) : out;
+function readLedger(dataDir, name) {
+  // 공용 읽기(지령 051 — 중복 제거. 종전엔 같은 파일에 readLedger가 두 번 선언돼
+  // 호이스팅으로 뒤 정의가 이기고 있었다 — 하나로 정리, 동작 동일)
+  return require('./ledger').readAll(name, { dataDir });
 }
 
 // 최신 스냅샷(당일 없으면 디렉터리의 마지막 파일 — 주말·장 전에도 지난 군의 날씨를 보여준다)
@@ -595,21 +588,6 @@ function gatherEvents(g, opts) {
   return events;
 }
 
-function readLedger(dataDir, name) {
-  return readLedgerCached(dataDir, name);
-}
-function readLedgerCached(dataDir, name) {
-  const d = paths.ledgerDir(dataDir, name);
-  if (!fs.existsSync(d)) return [];
-  const out = [];
-  for (const f of fs.readdirSync(d).sort()) {
-    if (!f.endsWith('.jsonl')) continue;
-    for (const line of fs.readFileSync(path.join(d, f), 'utf8').split('\n')) {
-      if (line.trim()) out.push(JSON.parse(line));
-    }
-  }
-  return out;
-}
 
 // 상시 장면 상태(서버 계산 — 장부 값 그대로): 성벽/깃발 근접 %, 안개 근접, 동남풍, 척후·회의 여부
 function gatherSceneState(g, opts, date) {

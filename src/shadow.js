@@ -59,16 +59,7 @@ const SCOUT_INTERVAL_MIN = 5;
 const MISSED_SCAN_DAYS = 7;
 
 function readLog(dataDir, name) {
-  const d = paths.ledgerDir(dataDir, name);
-  if (!fs.existsSync(d)) return [];
-  const out = [];
-  for (const f of fs.readdirSync(d)) {
-    if (!f.endsWith('.jsonl')) continue;
-    for (const line of fs.readFileSync(path.join(d, f), 'utf8').split('\n')) {
-      if (line.trim()) out.push(JSON.parse(line));
-    }
-  }
-  return out;
+  return ledger.readAll(name, { dataDir }); // 공용 읽기(지령 051 — 중복 제거)
 }
 function hasRec(log, job, date) {
   return log.some((r) => r.job === job && r.date === date);

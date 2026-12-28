@@ -32,7 +32,6 @@ const FEATURES = new Set(['counsel', 'draft', 'advise', 'insight', 'overnight', 
 //   => 읽기 도구(Read/Grep 등)조차 허락 없이 동작하지 못한다('--allowedTools ""'로는 불충분했음).
 // 추가로 MCP 차단(--strict-mcp-config + 빈 mcp 설정), cwd·env 격리를 함께 건다.
 // 참고(방어 심층): 내장 도구 목록 — Bash·Read·Write·Edit·Glob·Grep·WebFetch·WebSearch·NotebookEdit·Task 등.
-const BUILTIN_TOOLS = ['Bash', 'Read', 'Write', 'Edit', 'Glob', 'Grep', 'WebFetch', 'WebSearch', 'NotebookEdit', 'Task'];
 
 // 자식 프로세스에 넘길 환경변수 '허용 목록'(allowlist) — 최소한만.
 // GUJIGA_*·KIS·토큰류는 목록에 없어 자동 제외되고, 이중으로도 걸러낸다.
@@ -172,16 +171,7 @@ function minimalReport(feature, payload) {
 
 // ---- strategist_log 집계/기록 ----
 function readLog(dir) {
-  const d = paths.ledgerDir(dir, 'strategist_log');
-  if (!fs.existsSync(d)) return [];
-  const out = [];
-  for (const f of fs.readdirSync(d)) {
-    if (!f.endsWith('.jsonl')) continue;
-    for (const line of fs.readFileSync(path.join(d, f), 'utf8').split('\n')) {
-      if (line.trim()) out.push(JSON.parse(line));
-    }
-  }
-  return out;
+  return ledger.readAll('strategist_log', { dataDir: dir }); // 공용 읽기(지령 051 — 중복 제거)
 }
 function countTodayCalls(dir, today) {
   return readLog(dir).filter((r) => r.type === 'call' && r.date === today).length;
