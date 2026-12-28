@@ -35,6 +35,13 @@ test('변조 방지 불변: 입력에 없는 지수 절대값(5207.72)·임의 �
   // 단독 수치 500(명칭 아님 — 포인트 값)은 명칭 패턴에 안 걸려 계속 차단
   const r2 = gunshi.verifyNumbers('지수가 500포인트 급락', INPUTS);
   assert.equal(r2.ok, false, '명칭 아닌 500은 차단 유지');
+  // 뒤 경계(군사 지적 050 상): 명칭 바로 뒤에 숫자가 이어지면 명칭이 아니라 '수치' —
+  // 부분 삼킴으로 잔여 조각("6"·"000")이 통과하던 구멍 차단 고정.
+  assert.equal(gunshi.verifyNumbers('S&P 5006으로 마감', INPUTS).ok, false, 'S&P 5006 — 미지 수치 차단');
+  assert.equal(gunshi.verifyNumbers('다우 30000 돌파', INPUTS).ok, false, '다우 30000 — 미지 수치 차단');
+  assert.equal(gunshi.verifyNumbers('코스피 2000선 붕괴', INPUTS).ok, false, '코스피 2000 — 미지 수치 차단');
+  // 겹침 순서: 명칭 + 뒤따르는 별도 수치 — 명칭만 지워지고 수치는 차단
+  assert.equal(gunshi.verifyNumbers('S&P 500에서 500포인트 하락', INPUTS).ok, false, '명칭 뒤 단독 500 차단');
 });
 
 test('기존 허용 불변: 입력 수치·작은 정수·관용 상수·날짜·시각', () => {
