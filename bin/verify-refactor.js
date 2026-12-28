@@ -10,7 +10,7 @@ const path = require('path');
 const os = require('os');
 process.env.GUJIGA_DATA_DIR = ''; delete process.env.GUJIGA_DATA_DIR;
 const REPO = require('path').join(__dirname, '..');
-const D = 'C:/Users/조용수/gujiga-data';
+const D = process.env.GUJIGA_DATA_DIR || path.join(os.homedir(), 'gujiga-data'); // OS·계정 중립(군사 지적)
 const judge = require(path.join(REPO, 'src/judge'));
 const corePlan = require(path.join(REPO, 'src/core_plan'));
 const council = require(path.join(REPO, 'src/council'));
@@ -18,6 +18,7 @@ const gate = require(path.join(REPO, 'src/gate'));
 const gunshi = require(path.join(REPO, 'src/gunshi'));
 const out = { judge: [], verify: [], apprentice: [], longTrigger: [], gateDry: [] };
 
+if (!process.argv[2]) { console.error('사용: node bin/verify-refactor.js <출력.json>'); process.exit(1); }
 (async () => {
   // 1) 12월 전 스냅샷의 judgeInputs → judgeAll(weather·stage·signals)
   const snapDir = path.join(D, 'market_snapshot');
@@ -68,6 +69,7 @@ const out = { judge: [], verify: [], apprentice: [], longTrigger: [], gateDry: [
     account_type: 'real', symbol: '069500', side: 'buy', qty: 1, price: 82000,
     entry_low: 82000, entry_high: 82000, stop_price: 57400, target_price: 106600,
     deadline: '2027-12-31', troops: 8, hypothesis_ids: ['HYP-CORE'],
+    // 검증 픽스처 — dryRun+사본+가짜 adapter라 실전송 불가
     user_confirmed: true, created_by: 'aside_chat', reason: 'v', slot: 'long', request_id: 'core-long-20270105-069500',
   }, over);
   const cases = [
