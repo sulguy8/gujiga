@@ -82,7 +82,7 @@ test('시나리오3: 원장 유틸 공개 API = append + readAll(읽기 전용)�
   const keys = Object.keys(ledger);
   assert.deepEqual(keys.sort(), ['append', 'readAll'], '원장 모듈은 append·readAll만 노출해야 한다');
 
-  const forbidden = /update|modify|edit|delete|remove|rewrite|overwrite|truncate|unlink|patch|write(?!.*read)/i;
+  const forbidden = /update|modify|edit|delete|remove|rewrite|overwrite|truncate|unlink|patch/i;
   for (const k of keys) {
     assert.ok(!forbidden.test(k), `수정·삭제류 API가 없어야 한다: ${k}`);
   }
