@@ -35,6 +35,13 @@ test('신호 2: VIX asof가 판정일보다 4일 초과 묵으면 꺼짐 + "데�
   assert.equal(sig({ vix_asof: '2026-12-24', asof_date: '2026-12-29' }, 2).on, false);
 });
 
+test('신호 2: VIX 높음(≥30) + 낡음 동시 — 가드가 선행해도 결과는 꺼짐·값과 날짜가 근거에 남는다', () => {
+  const s = sig({ us_summary: { sox: 9743.25, vix: 32.5 }, vix_asof: '2026-12-23', asof_date: '2026-12-28' }, 2);
+  assert.equal(s.on, false);
+  assert.match(s.basis, /32\.5/, '값 보존');
+  assert.match(s.basis, /데이터 오래됨/);
+});
+
 test('신호 2: 4일 이내(FRED 정상 지연·주말 포함)는 기존 동작 — 켜짐 가능·asof 표기 유지', () => {
   const s = sig({ vix_asof: '2026-12-24', asof_date: '2026-12-28' }, 2); // 4일 — 경계 통과
   assert.equal(s.on, true);
