@@ -139,11 +139,14 @@ async function collect(opts) {
   const date = kstParts(opts.now || new Date()).date;
   const sources = {};
   const missing = [];
+  // 판정 기준일(지령 052): 신호 판정이 데이터 asof의 '낡음'(4일 초과)을 알 수 있게 싣는다
+  // — 12/28 사건(FRED 12/23 VIX·12/24 SOX로 신호 2·3 켜짐)의 수술점.
   const judgeInputs = {
     night_future_pct: null, kospi_close: null, kospi_ma20: null, kospi_5d_pct: null,
     foreign_net_days: null, us_summary: null,
     sox_base_low: null, sox_base_low_date: null, event_calendar: null,
   };
+  judgeInputs.asof_date = date;
 
   const unverified = []; // 미검증 표식(실관찰 확인 전 TR 등 — 스냅샷에 기록)
 
@@ -201,6 +204,7 @@ async function collect(opts) {
         if (soxMissing && us.sox && us.sox.close != null) {
           judgeInputs.us_summary = Object.assign({}, judgeInputs.us_summary || {}, { sox: us.sox.close });
           judgeInputs.sox_recent3_low = us.sox.recent3_low;
+          judgeInputs.sox_asof = us.sox.asof; // 낡음 판정용(지령 052)
           sources.sox = `stooq_sox(${us.sox.asof})`;
           sources.sox_recent3_low = 'stooq_sox';
         }
@@ -231,6 +235,7 @@ async function collect(opts) {
           } else {
             judgeInputs.us_summary = Object.assign({}, judgeInputs.us_summary || {}, { sox: close });
             judgeInputs.sox_recent3_low = Math.min(...bars.slice(-4, -1).map((b) => b.close));
+            judgeInputs.sox_asof = bars[bars.length - 1].date; // 낡음 판정용(지령 052)
             sources.sox = `kis_overseas(미검증-실응답, ${bars[bars.length - 1].date})`;
             sources.sox_recent3_low = 'kis_overseas';
             const i = missing.indexOf('us_summary');
