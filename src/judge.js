@@ -66,9 +66,23 @@ function judgeSignals(inp) {
       missing: inp.bad_news_resilient == null || undefined,
     });
 
+  // 낡음 판정(지령 052 — 12/28 사건: FRED VIX 12/23 값·SOX 12/24 값으로 신호가 켜져 4/6):
+  // asof가 판정일(asof_date)보다 캘린더 4일 초과 묵으면 그 신호는 '데이터 오래됨 — 보수 꺼짐'.
+  // 4일까지는 허용(FRED 정상 게시 지연 2~3일 + 주말·미 휴장 커버). asof_date나 asof가 없으면
+  // 기존 동작(웹 검색 등 당일 수집 소스·과거 스냅샷 재판정 하위 호환).
+  const STALE_CAL_DAYS = 4;
+  const staleDays = (asof) => {
+    if (!asof || !inp.asof_date) return null;
+    const d = Math.round((new Date(`${inp.asof_date}T00:00:00`) - new Date(`${asof}T00:00:00`)) / 864e5);
+    return Number.isFinite(d) ? d : null;
+  };
+
   // 2. VIX 종가 < 30. 미 휴장으로 직전 거래일 값을 유지한 경우 출처를 근거에 명시(군주 상책 2026-11-27)
+  const vixStale = !inp.vix_carried_from ? staleDays(inp.vix_asof) : null; // carried는 market의 3거래일 상한이 이미 보수
   if (vix == null) signals.push({ no: 2, on: false, basis: 'VIX 결측(보수 꺼짐)', missing: true });
-  else {
+  else if (vixStale != null && vixStale > STALE_CAL_DAYS) {
+    signals.push({ no: 2, on: false, basis: `VIX ${vix} — 데이터 오래됨(FRED ${inp.vix_asof} 종가, ${vixStale}일 전) · 보수 꺼짐`, missing: true });
+  } else {
     const carry = inp.vix_carried_from ? ` (미 휴장 — ${inp.vix_carried_from} 값 유지)` : '';
     // FRED 보충분은 게시 지연으로 전일이 아닐 수 있어 기준일을 근거에 명시(지령 035 군사 권고 5)
     const asof = !carry && inp.vix_asof ? ` (FRED ${inp.vix_asof} 종가)` : '';
@@ -78,8 +92,11 @@ function judgeSignals(inp) {
   // 3. SOX가 장부 기준 저점을 최근 3거래일 안 깨고 반등
   const base = isNum(inp.sox_base_low) ? inp.sox_base_low : null;
   const r3low = isNum(inp.sox_recent3_low) ? inp.sox_recent3_low : null;
+  const soxStale = staleDays(inp.sox_asof);
   if (base == null || r3low == null || sox == null) {
     signals.push({ no: 3, on: false, basis: 'SOX·기준 저점 결측(보수 꺼짐)', missing: true });
+  } else if (soxStale != null && soxStale > STALE_CAL_DAYS) {
+    signals.push({ no: 3, on: false, basis: `SOX ${sox} — 데이터 오래됨(${inp.sox_asof} 값, ${soxStale}일 전) · 보수 꺼짐`, missing: true });
   } else {
     const held = r3low > base;         // 최근 3거래일 최저가 기준 저점 위
     const rebound = sox > r3low;       // 종가가 3일 최저 위로 반등
